@@ -189,29 +189,77 @@ async function syncDays() {
   return changed;
 }
 
-// 目標・からだの値・マイ食品・セット・体重。まとめて1つで、あとから変えた方が勝つ
+// 目標・からだの値（profile / mode / manual）は、あとから変えた方が勝つ。
+// マイ食品・セットは1件ずつ、体重は1日ずつ、両方の端末の分を合わせる（片方で入れたものが消えないように）。
+// 2つの端末が同時に書いても混ざらないよう、読んで合わせて書くまでをトランザクションで行う
 async function syncSettings() {
   const s = window.mealApp.getState();
   const ref = F.doc(db, "users", currentUid, "mealSettings", "main");
-  const snap = await F.getDoc(ref);
-  const r = snap.exists() ? snap.data() : null;
+  const merged = await F.runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    const r = snap.exists() ? snap.data() : null;
+    const m = mergeSettings(s, r);
+    if (!r || JSON.stringify(pick(m)) !== JSON.stringify(pick(r))) tx.set(ref, m);
+    return m;
+  });
+  // 送っている間に端末でまた変えた分は、もう一度合わせて残す（印も残して次の同期で送る）
+  const before = JSON.stringify(pick(fromState(s)));
+  const now = mergeSettings(s, merged);
+  s.profile = { ...s.profile, ...now.profile };
+  s.mode = now.mode;
+  s.manual = now.manual;
+  s.myFoods = now.myFoods;
+  s.sets = now.sets;
+  s.weights = now.weights;
+  s.weightAt = now.weightAt;
+  s.deleted = now.deleted;
+  s.settingsAt = now.updatedAt;
+  s.settingsDirty = JSON.stringify(pick(now)) !== JSON.stringify(pick(merged));
+  return JSON.stringify(pick(now)) !== before;
+}
 
-  if (r && (r.updatedAt || 0) > s.settingsAt) {
-    s.profile = { ...s.profile, ...(r.profile || {}) };
-    s.mode = r.mode === "manual" ? "manual" : "auto";
-    s.manual = r.manual || null;
-    s.myFoods = r.myFoods || [];
-    s.sets = r.sets || [];
-    s.weights = r.weights || {};
-    s.settingsAt = r.updatedAt;
-    s.settingsDirty = false;
-    return true;
+// 端末の状態を、クラウドの文書と同じ形にする
+function fromState(s) {
+  return { profile: s.profile, mode: s.mode, manual: s.manual, myFoods: s.myFoods, sets: s.sets,
+           weights: s.weights, weightAt: s.weightAt, deleted: s.deleted, updatedAt: s.settingsAt };
+}
+// 比べるときの順番をそろえる（キーの並びが違うだけで「変わった」としないため）
+function pick(d) {
+  const sortKeys = o => Object.fromEntries(Object.keys(o || {}).sort().map(k => [k, o[k]]));
+  return [sortKeys(d.profile), d.mode || "auto", d.manual || null, d.myFoods || [], d.sets || [],
+          sortKeys(d.weights), sortKeys(d.weightAt), sortKeys(d.deleted), d.updatedAt || 0];
+}
+
+export function mergeSettings(s, r) {
+  const local = fromState(s);
+  if (!r) return local;
+  // 目標・からだは丸ごと新しい方
+  const core = (r.updatedAt || 0) > (s.settingsAt || 0) ? r : local;
+  // 消した印は新しい時刻を残す
+  const deleted = { ...(r.deleted || {}) };
+  for (const [id, at] of Object.entries(local.deleted || {})) deleted[id] = Math.max(deleted[id] || 0, at);
+  // マイ食品・セット：同じ id なら新しい方。消した印より前のものは消す。新しい順に並べる
+  const mergeList = (a, b) => {
+    const m = new Map();
+    for (const x of [...(a || []), ...(b || [])]) {
+      const y = m.get(x.id);
+      if (!y || (x.at || 0) > (y.at || 0)) m.set(x.id, x);
+    }
+    return [...m.values()].filter(x => !((deleted[x.id] || 0) >= (x.at || 0) && deleted[x.id]))
+      .sort((x, y) => (y.at || 0) - (x.at || 0));
+  };
+  // 体重：日ごとに新しい方（null は「消した」）
+  const weights = {}, weightAt = {};
+  for (const d of new Set([...Object.keys(local.weights || {}), ...Object.keys(r.weights || {})])) {
+    const la = (local.weightAt || {})[d] || 0, ra = (r.weightAt || {})[d] || 0;
+    const useLocal = d in (local.weights || {}) && (la > ra || (la === ra && !(d in (r.weights || {}))) || (la === ra && local.weights[d] != null));
+    weights[d] = useLocal ? local.weights[d] : r.weights[d];
+    weightAt[d] = Math.max(la, ra);
   }
-  if (!r || s.settingsDirty) {
-    const at = s.settingsAt || Date.now();
-    s.settingsAt = at;
-    await F.setDoc(ref, { profile: s.profile, mode: s.mode, manual: s.manual, myFoods: s.myFoods, sets: s.sets, weights: s.weights, updatedAt: at });
-    if (s.settingsAt === at) s.settingsDirty = false;   // 送っている間にまた変えたなら次で送り直す
-  }
-  return false;
+  return {
+    profile: { ...(core.profile || {}) }, mode: core.mode === "manual" ? "manual" : "auto", manual: core.manual || null,
+    myFoods: mergeList(local.myFoods, r.myFoods), sets: mergeList(local.sets, r.sets),
+    weights, weightAt, deleted,
+    updatedAt: Math.max(r.updatedAt || 0, s.settingsAt || 0),
+  };
 }

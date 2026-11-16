@@ -17,6 +17,7 @@ const SYSTEM = `あなたは日本の管理栄養士です。食事の写真か�
 - 量は皿・茶碗・箸などの大きさから見積もり、amount に「茶碗1杯 約150g」「4個 約100g」のように書く
 - 値は日本食品標準成分表（八訂）を基準にし、調理に使った油・衣・ソース・ドレッシングの分も、見えていなくても一般的な作り方で含める
 - kcal / p / f / c は、その料理の見積もった量の合計（1人分の写っている量）。p・f・c はグラム
+- salt は食塩相当量、fiber は食物繊維（どちらもグラム）。味付け・汁・たれの分も含める
 - confidence は量と中身の見積もりの確からしさ（high / medium / low）。中身が見えない・量が分かりにくいものは low
 - note には、推定が大きくずれそうな点（見えない油、ソースの量、食べ残しが不明など）を短く書く。特になければ空文字
 - 食べ物が写っていない写真では items を空にし、note にその旨を書く
@@ -37,9 +38,11 @@ const SCHEMA = {
           p: { type: "number" },
           f: { type: "number" },
           c: { type: "number" },
+          salt: { type: "number" },
+          fiber: { type: "number" },
           confidence: { type: "string", enum: ["high", "medium", "low"] },
         },
-        required: ["name", "amount", "kcal", "p", "f", "c", "confidence"],
+        required: ["name", "amount", "kcal", "p", "f", "c", "salt", "fiber", "confidence"],
         additionalProperties: false,
       },
     },
@@ -55,6 +58,7 @@ const LABEL_SYSTEM = `あなたは日本の食品の「栄養成分表示」を�
 - 推測や計算で値を作らない。読めない数字は 0 にして、note にその旨を書く
 - basis には表示の基準を、書いてあるとおり短く写す（例：「1袋（52g）あたり」「100gあたり」「1本（500ml）あたり」）
 - kcal は「エネルギー」、p は「たんぱく質」、f は「脂質」、c は「炭水化物」（g）。炭水化物が無く「糖質」と「食物繊維」が分かれていれば、その合計を c にする
+- salt は「食塩相当量」（g）。「ナトリウム ○mg」だけのときは ×2.54÷1000 で g にする。fiber は「食物繊維」（g）。表示に無いものは -1 にする
 - name には商品名が写っていれば短く書く（例：「サラダチキン プレーン」）。写っていなければ空文字
 - 栄養成分表示が写っていない写真では found を false にする
 - note には、気をつける点（「100gあたりの表示。内容量は 220g」など）を短く書く。特になければ空文字`;
@@ -68,9 +72,11 @@ const LABEL_SCHEMA = {
     p: { type: "number" },
     f: { type: "number" },
     c: { type: "number" },
+    salt: { type: "number" },
+    fiber: { type: "number" },
     note: { type: "string" },
   },
-  required: ["found", "name", "basis", "kcal", "p", "f", "c", "note"],
+  required: ["found", "name", "basis", "kcal", "p", "f", "c", "salt", "fiber", "note"],
   additionalProperties: false,
 };
 
@@ -98,7 +104,7 @@ export async function analyzeMealPhoto({ apiKey, effort, imageBase64, mediaType,
 
 /**
  * 栄養成分表示を読み取る。数字を写すだけなので、深さはいつも low
- * @returns {Promise<{found: boolean, name: string, basis: string, kcal: number, p: number, f: number, c: number, note: string, yen: number}>}
+ * @returns {Promise<{found: boolean, name: string, basis: string, kcal: number, p: number, f: number, c: number, salt: number, fiber: number, note: string, yen: number}>}
  */
 export async function readNutritionLabel({ apiKey, imageBase64, mediaType }) {
   const { data, yen } = await askWithImage({

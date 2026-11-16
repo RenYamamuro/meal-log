@@ -219,6 +219,18 @@ h1 { font-size: var(--t-title); font-weight: 700; letter-spacing: .01em; margin:
 .lg .done { margin-left: var(--s2); padding: 1px 7px; border-radius: var(--r-pill); background: var(--accent-wash); color: var(--accent); font-size: var(--t-c2); font-weight: 600; vertical-align: 1px; }
 
 .remain { display: flex; justify-content: space-around; text-align: center; margin-top: var(--s4); padding-top: var(--s3); border-top: .5px solid var(--line); font-size: var(--t-xs); color: var(--ink-3); }
+/* 今日の画面の体重の行。その日の体重があれば値、無ければ「記録する」 */
+.weight-row { position: relative; display: flex; align-items: center; gap: var(--s2); width: calc(100% + 2 * var(--s4)); margin: var(--s3) calc(-1 * var(--s4)) calc(-1 * var(--s4)); padding: 0 var(--s4); min-height: 48px; border: 0; border-top: .5px solid var(--line); background: none; text-align: left; border-radius: 0 0 var(--r-lg) var(--r-lg); }
+.weight-row:active { background: var(--press); }
+.weight-row .lbl { margin-right: auto; }
+.weight-row .v { font-weight: 600; }
+.weight-row .add { color: var(--accent); }
+.weight-row .chev { flex: none; }
+/* 塩分・食物繊維。リングには入れず、1行で小さく出す */
+.extra { display: flex; flex-wrap: wrap; gap: 2px var(--s4); margin-top: var(--s3); font-size: var(--t-xs); color: var(--ink-3); }
+.extra b { color: var(--ink); font-weight: 600; font-size: var(--t-sm); }
+.extra .over b { color: var(--crit); }
+.extra .miss { flex-basis: 100%; font-size: var(--t-c2); }
 .remain b { display: block; font-size: var(--t-md); color: var(--ink); font-weight: 600; }
 
 .ratio { margin-top: var(--s4); }
@@ -483,7 +495,9 @@ body { min-height: calc(100dvh + 1px); }
         <div class="legend-rows" id="legendRows"></div>
       </div>
       <div class="remain" id="remain"></div>
+      <div class="extra" id="extra"></div>
       <div class="ratio" id="ratio"></div>
+      <button class="weight-row" id="todayWeight"></button>
     </div>
 
     <div id="meals"></div>
@@ -514,6 +528,7 @@ body { min-height: calc(100dvh + 1px); }
       <h2>記録した日の平均</h2>
       <div class="stats" id="avgStats"></div>
       <div class="ratio" id="avgRatio"></div>
+      <div class="extra" id="avgExtra"></div>
     </div>
     <div class="section-label">日ごとの記録</div>
     <div class="foodlist" id="dayList"></div>
@@ -664,7 +679,8 @@ body { min-height: calc(100dvh + 1px); }
 
 /* ==========================================================================
    食品のデータ
-   値は1単位（unit）あたり。素材は日本食品標準成分表（八訂）の100gあたりの値から計算。
+   値は1単位（unit）あたり。k=kcal、p/f/c=たんぱく質・脂質・炭水化物(g)、s=食塩相当量(g)、fb=食物繊維(g)。
+   素材は日本食品標準成分表（八訂）の100gあたりの値から計算。
    est: true の惣菜・外食・市販品は一般的な目安で、店や商品でかなり変わる。
    ========================================================================== */
 const CATS = [
@@ -677,64 +693,224 @@ const CATS = [
 ];
 const FOODS = [
   // 主食
-  { id: "rice",      cat: "staple", name: "ご飯",               unit: "茶碗1杯 150g",   k: 234, p: 3.8,  f: 0.5,  c: 55.7 },
-  { id: "rice-l",    cat: "staple", name: "ご飯（大盛り）",     unit: "250g",           k: 390, p: 6.3,  f: 0.8,  c: 92.8 },
-  { id: "brownrice", cat: "staple", name: "玄米ご飯",           unit: "茶碗1杯 150g",   k: 228, p: 4.2,  f: 1.5,  c: 53.4 },
-  { id: "bread",     cat: "staple", name: "食パン",             unit: "6枚切り1枚 60g", k: 149, p: 5.3,  f: 2.5,  c: 27.8 },
-  { id: "roll",      cat: "staple", name: "ロールパン",         unit: "1個 30g",        k: 93,  p: 3.0,  f: 2.7,  c: 14.6 },
-  { id: "udon",      cat: "staple", name: "うどん（ゆで）",     unit: "1玉 230g",       k: 219, p: 6.0,  f: 0.9,  c: 49.7 },
-  { id: "soba",      cat: "staple", name: "そば（ゆで）",       unit: "1玉 200g",       k: 260, p: 9.6,  f: 2.0,  c: 52.0 },
-  { id: "pasta",     cat: "staple", name: "スパゲッティ（乾）", unit: "1人前 100g",     k: 347, p: 12.9, f: 1.8,  c: 73.1 },
-  { id: "oats",      cat: "staple", name: "オートミール",       unit: "30g",            k: 105, p: 4.1,  f: 1.7,  c: 20.7 },
+  { id: "rice", cat: "staple", name: "ご飯", unit: "茶碗1杯 150g", k: 234, p: 3.8, f: 0.5, c: 55.7, s: 0, fb: 2.3 },
+  { id: "rice-s", cat: "staple", name: "ご飯（小盛り）", unit: "100g", k: 156, p: 2.5, f: 0.3, c: 37.1, s: 0, fb: 1.5 },
+  { id: "rice-l", cat: "staple", name: "ご飯（大盛り）", unit: "250g", k: 390, p: 6.3, f: 0.8, c: 92.8, s: 0, fb: 3.8 },
+  { id: "brownrice", cat: "staple", name: "玄米ご飯", unit: "茶碗1杯 150g", k: 228, p: 4.2, f: 1.5, c: 53.4, s: 0, fb: 2.1 },
+  { id: "bread", cat: "staple", name: "食パン", unit: "6枚切り1枚 60g", k: 149, p: 5.3, f: 2.5, c: 27.8, s: 0.7, fb: 2.5 },
+  { id: "bread8", cat: "staple", name: "食パン（8枚切り）", unit: "1枚 45g", k: 112, p: 4, f: 1.9, c: 20.9, s: 0.5, fb: 1.9 },
+  { id: "roll", cat: "staple", name: "ロールパン", unit: "1個 30g", k: 93, p: 3, f: 2.7, c: 14.6, s: 0.4, fb: 0.6 },
+  { id: "croissant", cat: "staple", name: "クロワッサン", unit: "1個 40g", k: 162, p: 3.2, f: 8.2, c: 20.6, s: 0.5, fb: 0.8 },
+  { id: "baguette", cat: "staple", name: "フランスパン", unit: "2切れ 60g", k: 173, p: 5.6, f: 0.8, c: 34.5, s: 1, fb: 1.6 },
+  { id: "bagel", cat: "staple", name: "ベーグル", unit: "1個 90g", k: 243, p: 8.6, f: 1.8, c: 49.1, s: 1.1, fb: 2.3 },
+  { id: "melonpan", cat: "staple", name: "メロンパン", unit: "1個 100g", k: 349, p: 8, f: 10.5, c: 59.9, s: 0.5, fb: 1.7 },
+  { id: "anpan", cat: "staple", name: "あんパン", unit: "1個 100g", k: 267, p: 6.8, f: 3.6, c: 53, s: 0.2, fb: 2.5 },
+  { id: "currypan", cat: "staple", name: "カレーパン", unit: "1個 100g", k: 302, p: 6.6, f: 18.3, c: 32.3, s: 1.2, fb: 1.6 },
+  { id: "udon", cat: "staple", name: "うどん（ゆで）", unit: "1玉 230g", k: 219, p: 6, f: 0.9, c: 49.7, s: 0.7, fb: 3 },
+  { id: "soba", cat: "staple", name: "そば（ゆで）", unit: "1玉 200g", k: 260, p: 9.6, f: 2, c: 52, s: 0, fb: 5.8 },
+  { id: "somen", cat: "staple", name: "そうめん（ゆで）", unit: "1束分 150g", k: 171, p: 5.3, f: 0.6, c: 38.7, s: 0.3, fb: 1.4 },
+  { id: "chukamen", cat: "staple", name: "中華麺（ゆで）", unit: "1玉 200g", k: 266, p: 9.8, f: 1.2, c: 55.8, s: 0.4, fb: 5.6 },
+  { id: "pasta", cat: "staple", name: "スパゲッティ（乾）", unit: "1人前 100g", k: 347, p: 12.9, f: 1.8, c: 73.1, s: 0, fb: 5.4 },
+  { id: "pasta-b", cat: "staple", name: "スパゲッティ（ゆで）", unit: "1人前 240g", k: 360, p: 13.9, f: 2.2, c: 77.3, s: 2.9, fb: 7.2 },
+  { id: "mochi", cat: "staple", name: "もち", unit: "1個 50g", k: 112, p: 2, f: 0.3, c: 25.4, s: 0, fb: 0.3 },
+  { id: "oats", cat: "staple", name: "オートミール", unit: "30g", k: 105, p: 4.1, f: 1.7, c: 20.7, s: 0, fb: 2.8 },
+  { id: "cornflakes", cat: "staple", name: "コーンフレーク", unit: "40g", k: 152, p: 3.1, f: 0.7, c: 33.4, s: 0.8, fb: 1 },
   // 肉・魚
-  { id: "breast",    cat: "meat", name: "鶏むね肉（皮なし）",   unit: "100g",           k: 105, p: 23.3, f: 1.9,  c: 0.1 },
-  { id: "thigh",     cat: "meat", name: "鶏もも肉（皮つき）",   unit: "100g",           k: 190, p: 16.6, f: 14.2, c: 0 },
-  { id: "sasami",    cat: "meat", name: "ささみ",               unit: "1本 50g",        k: 49,  p: 12.0, f: 0.4,  c: 0.1 },
-  { id: "loin",      cat: "meat", name: "豚ロース",             unit: "100g",           k: 248, p: 19.3, f: 19.2, c: 0.2 },
-  { id: "belly",     cat: "meat", name: "豚バラ",               unit: "100g",           k: 366, p: 14.4, f: 35.4, c: 0.1 },
-  { id: "beef",      cat: "meat", name: "牛もも",               unit: "100g",           k: 196, p: 19.5, f: 13.3, c: 0.4 },
-  { id: "mince",     cat: "meat", name: "合いびき肉",           unit: "100g",           k: 251, p: 17.1, f: 21.1, c: 0.3 },
-  { id: "salmon",    cat: "meat", name: "鮭",                   unit: "1切れ 80g",      k: 99,  p: 17.8, f: 3.3,  c: 0.1 },
-  { id: "mackerel",  cat: "meat", name: "さば",                 unit: "1切れ 80g",      k: 169, p: 16.5, f: 13.4, c: 0.2 },
-  { id: "tuna",      cat: "meat", name: "まぐろ赤身（刺身）",   unit: "80g",            k: 92,  p: 21.1, f: 1.1,  c: 0.1 },
-  { id: "tunacan",   cat: "meat", name: "ツナ缶（水煮）",       unit: "1缶 70g",        k: 49,  p: 11.2, f: 0.5,  c: 0.1 },
-  { id: "tunacan-o", cat: "meat", name: "ツナ缶（油漬）",       unit: "1缶 70g",        k: 186, p: 12.4, f: 15.2, c: 0.1 },
+  { id: "breast", cat: "meat", name: "鶏むね肉（皮なし）", unit: "100g", k: 105, p: 23.3, f: 1.9, c: 0.1, s: 0.1, fb: 0 },
+  { id: "breast-s", cat: "meat", name: "鶏むね肉（皮つき）", unit: "100g", k: 133, p: 21.3, f: 5.9, c: 0.1, s: 0.1, fb: 0 },
+  { id: "thigh", cat: "meat", name: "鶏もも肉（皮つき）", unit: "100g", k: 190, p: 16.6, f: 14.2, c: 0, s: 0.2, fb: 0 },
+  { id: "thigh-n", cat: "meat", name: "鶏もも肉（皮なし）", unit: "100g", k: 113, p: 19, f: 5, c: 0, s: 0.2, fb: 0 },
+  { id: "sasami", cat: "meat", name: "ささみ", unit: "1本 50g", k: 49, p: 12, f: 0.4, c: 0.1, s: 0.1, fb: 0 },
+  { id: "chicken-m", cat: "meat", name: "鶏ひき肉", unit: "100g", k: 171, p: 17.5, f: 12, c: 0, s: 0.1, fb: 0 },
+  { id: "liver", cat: "meat", name: "鶏レバー", unit: "100g", k: 100, p: 18.9, f: 3.1, c: 0.6, s: 0.2, fb: 0 },
+  { id: "loin", cat: "meat", name: "豚ロース", unit: "100g", k: 248, p: 19.3, f: 19.2, c: 0.2, s: 0.1, fb: 0 },
+  { id: "pork-fil", cat: "meat", name: "豚ヒレ", unit: "100g", k: 118, p: 22.2, f: 3.7, c: 0.3, s: 0.1, fb: 0 },
+  { id: "pork-leg", cat: "meat", name: "豚もも", unit: "100g", k: 171, p: 20.5, f: 10.2, c: 0.2, s: 0.1, fb: 0 },
+  { id: "pork-koma", cat: "meat", name: "豚こま（肩ロース）", unit: "100g", k: 237, p: 17.1, f: 19.2, c: 0.1, s: 0.1, fb: 0 },
+  { id: "belly", cat: "meat", name: "豚バラ", unit: "100g", k: 366, p: 14.4, f: 35.4, c: 0.1, s: 0.1, fb: 0 },
+  { id: "pork-m", cat: "meat", name: "豚ひき肉", unit: "100g", k: 209, p: 17.7, f: 17.2, c: 0.1, s: 0.1, fb: 0 },
+  { id: "beef", cat: "meat", name: "牛もも", unit: "100g", k: 196, p: 19.5, f: 13.3, c: 0.4, s: 0.1, fb: 0 },
+  { id: "beef-sh", cat: "meat", name: "牛肩ロース", unit: "100g", k: 295, p: 16.2, f: 26.4, c: 0.2, s: 0.1, fb: 0 },
+  { id: "beef-b", cat: "meat", name: "牛バラ（カルビ）", unit: "100g", k: 381, p: 12.8, f: 39.4, c: 0.2, s: 0.1, fb: 0 },
+  { id: "beef-fil", cat: "meat", name: "牛ヒレ", unit: "100g", k: 177, p: 20.8, f: 11.2, c: 0.3, s: 0.1, fb: 0 },
+  { id: "mince", cat: "meat", name: "合いびき肉", unit: "100g", k: 251, p: 17.1, f: 21.1, c: 0.3, s: 0.2, fb: 0 },
+  { id: "roastbeef", cat: "meat", name: "ローストビーフ", unit: "50g", k: 95, p: 10.9, f: 5.9, c: 0.5, s: 0.4, fb: 0 },
+  { id: "ham", cat: "meat", name: "ロースハム", unit: "2枚 20g", k: 42, p: 3.7, f: 2.9, c: 0.4, s: 0.5, fb: 0 },
+  { id: "bacon", cat: "meat", name: "ベーコン", unit: "2枚 30g", k: 120, p: 3.9, f: 11.7, c: 0.1, s: 0.6, fb: 0 },
+  { id: "sausage", cat: "meat", name: "ウインナー", unit: "2本 40g", k: 128, p: 4.6, f: 12.2, c: 1.3, s: 0.8, fb: 0 },
+  { id: "salmon", cat: "meat", name: "鮭", unit: "1切れ 80g", k: 99, p: 17.8, f: 3.3, c: 0.1, s: 0.2, fb: 0 },
+  { id: "salmon-s", cat: "meat", name: "塩鮭", unit: "1切れ 80g", k: 146, p: 17.9, f: 8.9, c: 0.1, s: 1.4, fb: 0 },
+  { id: "salmon-r", cat: "meat", name: "サーモン（刺身）", unit: "80g", k: 178, p: 16.1, f: 13.2, c: 0.1, s: 0.1, fb: 0 },
+  { id: "mackerel", cat: "meat", name: "さば", unit: "1切れ 80g", k: 169, p: 16.5, f: 13.4, c: 0.2, s: 0.2, fb: 0 },
+  { id: "sabacan", cat: "meat", name: "さば缶（水煮）", unit: "1缶 190g", k: 331, p: 39.7, f: 20.3, c: 0.4, s: 1.7, fb: 0 },
+  { id: "aji", cat: "meat", name: "あじ", unit: "1尾 70g", k: 78, p: 13.8, f: 3.2, c: 0.1, s: 0.2, fb: 0 },
+  { id: "sanma", cat: "meat", name: "さんま", unit: "1尾 100g", k: 287, p: 18.1, f: 25.6, c: 0.1, s: 0.4, fb: 0 },
+  { id: "buri", cat: "meat", name: "ぶり", unit: "1切れ 80g", k: 178, p: 17.1, f: 14.1, c: 0.2, s: 0.1, fb: 0 },
+  { id: "tara", cat: "meat", name: "たら", unit: "1切れ 80g", k: 58, p: 14.1, f: 0.2, c: 0.1, s: 0.2, fb: 0 },
+  { id: "tuna", cat: "meat", name: "まぐろ赤身（刺身）", unit: "80g", k: 92, p: 21.1, f: 1.1, c: 0.1, s: 0.1, fb: 0 },
+  { id: "ebi", cat: "meat", name: "えび", unit: "5尾 60g", k: 46, p: 11, f: 0.2, c: 0.2, s: 0.2, fb: 0 },
+  { id: "ika", cat: "meat", name: "いか", unit: "80g", k: 61, p: 14.3, f: 0.6, c: 0.1, s: 0.4, fb: 0 },
+  { id: "tako", cat: "meat", name: "ゆでだこ", unit: "50g", k: 46, p: 10.9, f: 0.4, c: 0.1, s: 0.3, fb: 0 },
+  { id: "unagi", cat: "meat", name: "うなぎの蒲焼", unit: "1串 100g", k: 285, p: 23, f: 21, c: 3.1, s: 1.3, fb: 0 },
+  { id: "tunacan", cat: "meat", name: "ツナ缶（水煮）", unit: "1缶 70g", k: 49, p: 11.2, f: 0.5, c: 0.1, s: 0.4, fb: 0 },
+  { id: "tunacan-o", cat: "meat", name: "ツナ缶（油漬）", unit: "1缶 70g", k: 186, p: 12.4, f: 15.2, c: 0.1, s: 0.6, fb: 0 },
+  { id: "shirasu", cat: "meat", name: "しらす干し", unit: "大さじ2 10g", k: 11, p: 2.5, f: 0.2, c: 0, s: 0.4, fb: 0 },
+  { id: "kanikama", cat: "meat", name: "かに風味かまぼこ", unit: "3本 30g", k: 27, p: 3.6, f: 0.2, c: 2.8, s: 0.7, fb: 0 },
+  { id: "chikuwa", cat: "meat", name: "ちくわ", unit: "1本 30g", k: 36, p: 3.7, f: 0.6, c: 4.1, s: 0.6, fb: 0 },
   // 卵・大豆・乳
-  { id: "egg",       cat: "soy", name: "卵",                    unit: "1個 50g",        k: 71,  p: 6.1,  f: 5.1,  c: 0.2 },
-  { id: "natto",     cat: "soy", name: "納豆",                  unit: "1パック 45g",    k: 86,  p: 7.4,  f: 4.5,  c: 5.4 },
-  { id: "tofu-k",    cat: "soy", name: "絹ごし豆腐",            unit: "1/2丁 150g",     k: 84,  p: 8.0,  f: 5.3,  c: 3.0 },
-  { id: "tofu-m",    cat: "soy", name: "木綿豆腐",              unit: "1/2丁 150g",     k: 110, p: 10.5, f: 7.4,  c: 2.3 },
-  { id: "milk",      cat: "soy", name: "牛乳",                  unit: "コップ1杯 200ml", k: 126, p: 6.8, f: 7.8,  c: 9.9 },
-  { id: "milk-low",  cat: "soy", name: "低脂肪乳",              unit: "コップ1杯 200ml", k: 87,  p: 7.8, f: 2.1,  c: 11.3 },
-  { id: "yogurt",    cat: "soy", name: "ヨーグルト（無糖）",    unit: "100g",           k: 56,  p: 3.6,  f: 3.0,  c: 4.9 },
-  { id: "cheese",    cat: "soy", name: "スライスチーズ",        unit: "1枚 18g",        k: 56,  p: 4.1,  f: 4.7,  c: 0.2 },
-  { id: "protein",   cat: "soy", name: "プロテイン（ホエイ）",  unit: "1杯 30g",        k: 115, p: 22.0, f: 1.5,  c: 3.0, est: true },
+  { id: "egg", cat: "soy", name: "卵", unit: "1個 50g", k: 71, p: 6.1, f: 5.1, c: 0.2, s: 0.2, fb: 0 },
+  { id: "egg-b", cat: "soy", name: "ゆで卵", unit: "1個 50g", k: 67, p: 6.3, f: 5, c: 0.2, s: 0.2, fb: 0 },
+  { id: "egg-f", cat: "soy", name: "目玉焼き", unit: "1個", k: 100, p: 6.1, f: 8.6, c: 0.2, s: 0.2, fb: 0, est: true },
+  { id: "natto", cat: "soy", name: "納豆", unit: "1パック 45g", k: 86, p: 7.4, f: 4.5, c: 5.4, s: 0, fb: 3 },
+  { id: "tofu-k", cat: "soy", name: "絹ごし豆腐", unit: "1/2丁 150g", k: 84, p: 8, f: 5.3, c: 3, s: 0, fb: 1.4 },
+  { id: "tofu-m", cat: "soy", name: "木綿豆腐", unit: "1/2丁 150g", k: 110, p: 10.5, f: 7.4, c: 2.3, s: 0, fb: 1.7 },
+  { id: "atsuage", cat: "soy", name: "厚揚げ", unit: "1/2枚 100g", k: 143, p: 10.7, f: 11.3, c: 0.9, s: 0, fb: 0.7 },
+  { id: "aburaage", cat: "soy", name: "油揚げ", unit: "1枚 20g", k: 75, p: 4.7, f: 6.9, c: 0.1, s: 0, fb: 0.3 },
+  { id: "koya", cat: "soy", name: "高野豆腐", unit: "1枚 16g", k: 79, p: 8.1, f: 5.5, c: 0.7, s: 0.2, fb: 0.4 },
+  { id: "edamame", cat: "soy", name: "枝豆", unit: "50g", k: 63, p: 5.9, f: 3.1, c: 4.4, s: 0, fb: 2.5 },
+  { id: "soymilk", cat: "soy", name: "豆乳（無調整）", unit: "200ml", k: 89, p: 7.4, f: 5.8, c: 6.4, s: 0, fb: 0.4 },
+  { id: "soymilk-s", cat: "soy", name: "豆乳（調製）", unit: "200ml", k: 130, p: 6.6, f: 7.4, c: 9.9, s: 0.2, fb: 0.6 },
+  { id: "milk", cat: "soy", name: "牛乳", unit: "コップ1杯 200ml", k: 126, p: 6.8, f: 7.8, c: 9.9, s: 0.2, fb: 0 },
+  { id: "milk-low", cat: "soy", name: "低脂肪乳", unit: "コップ1杯 200ml", k: 87, p: 7.8, f: 2.1, c: 11.3, s: 0.4, fb: 0 },
+  { id: "yogurt", cat: "soy", name: "ヨーグルト（無糖）", unit: "100g", k: 56, p: 3.6, f: 3, c: 4.9, s: 0.1, fb: 0 },
+  { id: "yogurt-s", cat: "soy", name: "ヨーグルト（加糖）", unit: "1個 100g", k: 65, p: 4.3, f: 0.2, c: 11.9, s: 0.2, fb: 0 },
+  { id: "yogurt-g", cat: "soy", name: "ギリシャヨーグルト", unit: "1個 100g", k: 90, p: 10, f: 0.2, c: 12, s: 0.1, fb: 0, est: true },
+  { id: "cheese", cat: "soy", name: "スライスチーズ", unit: "1枚 18g", k: 56, p: 4.1, f: 4.7, c: 0.2, s: 0.5, fb: 0 },
+  { id: "cheese-p", cat: "soy", name: "プロセスチーズ", unit: "1個 20g", k: 63, p: 4.5, f: 5.2, c: 0.3, s: 0.6, fb: 0 },
+  { id: "cottage", cat: "soy", name: "カッテージチーズ", unit: "50g", k: 50, p: 6.7, f: 2.3, c: 1, s: 0.5, fb: 0 },
+  { id: "mozzarella", cat: "soy", name: "モッツァレラチーズ", unit: "50g", k: 135, p: 9.2, f: 10, c: 2.1, s: 0.1, fb: 0 },
+  { id: "butter", cat: "soy", name: "バター", unit: "10g", k: 70, p: 0.1, f: 8.1, c: 0, s: 0.2, fb: 0 },
+  { id: "protein", cat: "soy", name: "プロテイン（ホエイ）", unit: "1杯 30g", k: 115, p: 22, f: 1.5, c: 3, s: 0.2, fb: 0, est: true },
   // 野菜・果物
-  { id: "broccoli",  cat: "veg", name: "ブロッコリー",          unit: "50g",            k: 19,  p: 2.7,  f: 0.3,  c: 3.3 },
-  { id: "cabbage",   cat: "veg", name: "キャベツ",              unit: "50g",            k: 11,  p: 0.7,  f: 0.1,  c: 2.6 },
-  { id: "tomato",    cat: "veg", name: "トマト",                unit: "1個 150g",       k: 30,  p: 1.1,  f: 0.2,  c: 7.1 },
-  { id: "salad",     cat: "veg", name: "サラダ（ドレッシングなし）", unit: "1皿 100g",  k: 20,  p: 1.0,  f: 0.1,  c: 4.0, est: true },
-  { id: "avocado",   cat: "veg", name: "アボカド",              unit: "1/2個 70g",      k: 125, p: 1.5,  f: 12.3, c: 5.5 },
-  { id: "banana",    cat: "veg", name: "バナナ",                unit: "1本 100g",       k: 93,  p: 1.1,  f: 0.2,  c: 22.5 },
-  { id: "apple",     cat: "veg", name: "りんご",                unit: "1/2個 150g",     k: 80,  p: 0.2,  f: 0.3,  c: 23.3 },
-  { id: "mikan",     cat: "veg", name: "みかん",                unit: "1個 80g",        k: 39,  p: 0.6,  f: 0.1,  c: 9.6 },
+  { id: "broccoli", cat: "veg", name: "ブロッコリー", unit: "50g", k: 19, p: 2.7, f: 0.3, c: 3.3, s: 0, fb: 2.6 },
+  { id: "cabbage", cat: "veg", name: "キャベツ", unit: "50g", k: 11, p: 0.7, f: 0.1, c: 2.6, s: 0, fb: 0.9 },
+  { id: "tomato", cat: "veg", name: "トマト", unit: "1個 150g", k: 30, p: 1.1, f: 0.2, c: 7.1, s: 0, fb: 1.5 },
+  { id: "minitomato", cat: "veg", name: "ミニトマト", unit: "5個 50g", k: 15, p: 0.6, f: 0.1, c: 3.6, s: 0, fb: 0.7 },
+  { id: "lettuce", cat: "veg", name: "レタス", unit: "50g", k: 6, p: 0.3, f: 0.1, c: 1.4, s: 0, fb: 0.6 },
+  { id: "cucumber", cat: "veg", name: "きゅうり", unit: "1本 100g", k: 13, p: 1, f: 0.1, c: 3, s: 0, fb: 1.1 },
+  { id: "spinach", cat: "veg", name: "ほうれん草（ゆで）", unit: "70g", k: 16, p: 1.8, f: 0.4, c: 2.8, s: 0, fb: 2.5 },
+  { id: "komatsuna", cat: "veg", name: "小松菜（ゆで）", unit: "70g", k: 10, p: 1.1, f: 0.1, c: 2.1, s: 0, fb: 1.7 },
+  { id: "carrot", cat: "veg", name: "にんじん", unit: "1/2本 75g", k: 26, p: 0.5, f: 0.2, c: 7, s: 0.1, fb: 2.1 },
+  { id: "onion", cat: "veg", name: "玉ねぎ", unit: "1/2個 100g", k: 33, p: 1, f: 0.1, c: 8.4, s: 0, fb: 1.5 },
+  { id: "moyashi", cat: "veg", name: "もやし", unit: "1/2袋 100g", k: 15, p: 1.7, f: 0.1, c: 2.6, s: 0, fb: 1.3 },
+  { id: "nasu", cat: "veg", name: "なす", unit: "1本 80g", k: 14, p: 0.9, f: 0.1, c: 4.1, s: 0, fb: 1.8 },
+  { id: "piman", cat: "veg", name: "ピーマン", unit: "1個 30g", k: 6, p: 0.3, f: 0.1, c: 1.5, s: 0, fb: 0.7 },
+  { id: "hakusai", cat: "veg", name: "白菜", unit: "100g", k: 13, p: 0.8, f: 0.1, c: 3.2, s: 0, fb: 1.3 },
+  { id: "daikon", cat: "veg", name: "大根", unit: "100g", k: 15, p: 0.5, f: 0.1, c: 4.1, s: 0, fb: 1.4 },
+  { id: "kabocha", cat: "veg", name: "かぼちゃ", unit: "100g", k: 78, p: 1.9, f: 0.3, c: 20.6, s: 0, fb: 3.5 },
+  { id: "okra", cat: "veg", name: "オクラ", unit: "5本 50g", k: 13, p: 1.1, f: 0.1, c: 3.3, s: 0, fb: 2.5 },
+  { id: "shimeji", cat: "veg", name: "しめじ", unit: "50g", k: 11, p: 1.4, f: 0.3, c: 2.4, s: 0, fb: 1.5 },
+  { id: "enoki", cat: "veg", name: "えのき", unit: "50g", k: 17, p: 1.4, f: 0.1, c: 3.8, s: 0, fb: 2 },
+  { id: "wakame", cat: "veg", name: "わかめ（戻し）", unit: "20g", k: 3, p: 0.4, f: 0.1, c: 1.1, s: 0.3, fb: 1.2 },
+  { id: "corn", cat: "veg", name: "コーン（缶）", unit: "50g", k: 39, p: 1.2, f: 0.3, c: 8.9, s: 0.3, fb: 1.7 },
+  { id: "kimchi", cat: "veg", name: "キムチ", unit: "50g", k: 14, p: 1.2, f: 0.1, c: 2.7, s: 1.5, fb: 1.1 },
+  { id: "salad", cat: "veg", name: "サラダ（ドレッシングなし）", unit: "1皿 100g", k: 20, p: 1, f: 0.1, c: 4, s: 0, fb: 1.5, est: true },
+  { id: "potato", cat: "veg", name: "じゃがいも", unit: "1個 150g", k: 114, p: 2.7, f: 0.2, c: 27.2, s: 0, fb: 5.3 },
+  { id: "satsuma", cat: "veg", name: "さつまいも", unit: "1/2本 100g", k: 131, p: 1.2, f: 0.2, c: 31.9, s: 0, fb: 3.8 },
+  { id: "avocado", cat: "veg", name: "アボカド", unit: "1/2個 70g", k: 125, p: 1.5, f: 12.3, c: 5.5, s: 0, fb: 3.9 },
+  { id: "banana", cat: "veg", name: "バナナ", unit: "1本 100g", k: 93, p: 1.1, f: 0.2, c: 22.5, s: 0, fb: 1.1 },
+  { id: "apple", cat: "veg", name: "りんご", unit: "1/2個 150g", k: 80, p: 0.2, f: 0.3, c: 23.3, s: 0, fb: 2.1 },
+  { id: "mikan", cat: "veg", name: "みかん", unit: "1個 80g", k: 39, p: 0.6, f: 0.1, c: 9.6, s: 0, fb: 0.8 },
+  { id: "strawberry", cat: "veg", name: "いちご", unit: "5粒 75g", k: 23, p: 0.7, f: 0.1, c: 6.4, s: 0, fb: 1.1 },
+  { id: "kiwi", cat: "veg", name: "キウイ", unit: "1個 85g", k: 43, p: 0.9, f: 0.2, c: 11.4, s: 0, fb: 2.2 },
+  { id: "grape", cat: "veg", name: "ぶどう", unit: "10粒 80g", k: 46, p: 0.3, f: 0.1, c: 12.6, s: 0, fb: 0.4 },
+  { id: "grapefruit", cat: "veg", name: "グレープフルーツ", unit: "1/2個 100g", k: 40, p: 0.9, f: 0.1, c: 9.6, s: 0, fb: 0.6 },
+  { id: "kaki", cat: "veg", name: "柿", unit: "1個 150g", k: 95, p: 0.6, f: 0.3, c: 23.9, s: 0, fb: 2.4 },
+  { id: "nashi", cat: "veg", name: "梨", unit: "1/2個 125g", k: 48, p: 0.4, f: 0.1, c: 14.1, s: 0, fb: 1.1 },
+  { id: "blueberry", cat: "veg", name: "ブルーベリー", unit: "50g", k: 24, p: 0.3, f: 0.1, c: 6.5, s: 0, fb: 1.7 },
+  { id: "pineapple", cat: "veg", name: "パイナップル", unit: "100g", k: 54, p: 0.6, f: 0.1, c: 13.7, s: 0, fb: 1.2 },
   // 惣菜・外食（目安）
-  { id: "onigiri",   cat: "dish", name: "おにぎり（鮭）",       unit: "1個",            k: 180, p: 4.5,  f: 1.2,  c: 38.0, est: true },
-  { id: "chicken-s", cat: "dish", name: "サラダチキン",         unit: "1袋 110g",       k: 120, p: 26.0, f: 1.5,  c: 0.5,  est: true },
-  { id: "karaage",   cat: "dish", name: "唐揚げ",               unit: "3個 90g",        k: 276, p: 21.8, f: 16.3, c: 12.0 },
-  { id: "hamburg",   cat: "dish", name: "ハンバーグ",           unit: "1個 150g",       k: 330, p: 20.0, f: 21.0, c: 14.0, est: true },
-  { id: "gyoza",     cat: "dish", name: "餃子",                 unit: "6個",            k: 340, p: 14.0, f: 18.0, c: 30.0, est: true },
-  { id: "miso",      cat: "dish", name: "味噌汁",               unit: "1杯",            k: 40,  p: 3.0,  f: 1.5,  c: 4.0,  est: true },
-  { id: "gyudon",    cat: "dish", name: "牛丼（並）",           unit: "1杯",            k: 650, p: 20.0, f: 25.0, c: 88.0, est: true },
-  { id: "curry",     cat: "dish", name: "カレーライス",         unit: "1皿",            k: 750, p: 20.0, f: 25.0, c: 110.0, est: true },
-  { id: "ramen",     cat: "dish", name: "ラーメン（醤油）",     unit: "1杯",            k: 500, p: 20.0, f: 15.0, c: 70.0, est: true },
+  { id: "onigiri", cat: "dish", name: "おにぎり（鮭）", unit: "1個", k: 180, p: 4.5, f: 1.2, c: 38, s: 1, fb: 0.5, est: true },
+  { id: "onigiri-u", cat: "dish", name: "おにぎり（梅）", unit: "1個", k: 170, p: 3, f: 0.5, c: 38, s: 1.3, fb: 0.6, est: true },
+  { id: "onigiri-t", cat: "dish", name: "おにぎり（ツナマヨ）", unit: "1個", k: 230, p: 5, f: 8, c: 36, s: 1.2, fb: 0.5, est: true },
+  { id: "chicken-s", cat: "dish", name: "サラダチキン", unit: "1袋 110g", k: 120, p: 26, f: 1.5, c: 0.5, s: 1.5, fb: 0, est: true },
+  { id: "sandwich", cat: "dish", name: "サンドイッチ（ハム・たまご）", unit: "1パック", k: 300, p: 12, f: 15, c: 30, s: 1.6, fb: 2, est: true },
+  { id: "nikuman", cat: "dish", name: "肉まん", unit: "1個", k: 250, p: 9, f: 7, c: 38, s: 1.2, fb: 1.5, est: true },
+  { id: "karaage", cat: "dish", name: "唐揚げ", unit: "3個 90g", k: 276, p: 21.8, f: 16.3, c: 12, s: 1.8, fb: 0.3 },
+  { id: "tonkatsu", cat: "dish", name: "とんかつ（ロース）", unit: "1枚", k: 450, p: 23, f: 33, c: 14, s: 0.8, fb: 0.8, est: true },
+  { id: "shogayaki", cat: "dish", name: "豚の生姜焼き", unit: "1人前", k: 350, p: 20, f: 25, c: 8, s: 1.8, fb: 0.5, est: true },
+  { id: "hamburg", cat: "dish", name: "ハンバーグ", unit: "1個 150g", k: 330, p: 20, f: 21, c: 14, s: 1.8, fb: 1, est: true },
+  { id: "gyoza", cat: "dish", name: "餃子", unit: "6個", k: 340, p: 14, f: 18, c: 30, s: 1.8, fb: 2, est: true },
+  { id: "harumaki", cat: "dish", name: "春巻き", unit: "2本", k: 260, p: 6, f: 17, c: 20, s: 1, fb: 1.5, est: true },
+  { id: "yakitori", cat: "dish", name: "焼き鳥（もも・塩）", unit: "2本", k: 190, p: 14, f: 14, c: 0.5, s: 1, fb: 0, est: true },
+  { id: "yakitori-t", cat: "dish", name: "焼き鳥（たれ）", unit: "2本", k: 220, p: 14, f: 13, c: 10, s: 1.5, fb: 0, est: true },
+  { id: "friedchicken", cat: "dish", name: "フライドチキン", unit: "1ピース", k: 240, p: 18, f: 15, c: 8, s: 1.7, fb: 0.3, est: true },
+  { id: "mabo", cat: "dish", name: "麻婆豆腐", unit: "1皿", k: 300, p: 17, f: 20, c: 10, s: 2.5, fb: 1.5, est: true },
+  { id: "yasaiitame", cat: "dish", name: "野菜炒め", unit: "1皿", k: 200, p: 7, f: 13, c: 13, s: 2, fb: 4, est: true },
+  { id: "hoikoro", cat: "dish", name: "回鍋肉", unit: "1皿", k: 400, p: 15, f: 30, c: 15, s: 2.5, fb: 2.5, est: true },
+  { id: "chinjao", cat: "dish", name: "青椒肉絲", unit: "1皿", k: 300, p: 15, f: 20, c: 12, s: 2, fb: 2, est: true },
+  { id: "subuta", cat: "dish", name: "酢豚", unit: "1皿", k: 450, p: 16, f: 25, c: 38, s: 2.5, fb: 2, est: true },
+  { id: "ebichili", cat: "dish", name: "エビチリ", unit: "1皿", k: 250, p: 18, f: 11, c: 18, s: 2.5, fb: 1, est: true },
+  { id: "nikujaga", cat: "dish", name: "肉じゃが", unit: "1皿", k: 300, p: 12, f: 10, c: 38, s: 2.2, fb: 3.5, est: true },
+  { id: "chikuzen", cat: "dish", name: "筑前煮", unit: "1皿", k: 180, p: 9, f: 6, c: 22, s: 1.8, fb: 4, est: true },
+  { id: "hijiki", cat: "dish", name: "ひじきの煮物", unit: "小鉢1つ", k: 70, p: 3, f: 3, c: 9, s: 1, fb: 4, est: true },
+  { id: "kinpira", cat: "dish", name: "きんぴらごぼう", unit: "小鉢1つ", k: 90, p: 1.5, f: 4, c: 12, s: 0.8, fb: 2.5, est: true },
+  { id: "ohitashi", cat: "dish", name: "ほうれん草のおひたし", unit: "小鉢1つ", k: 20, p: 2, f: 0.3, c: 3, s: 0.5, fb: 2, est: true },
+  { id: "potesala", cat: "dish", name: "ポテトサラダ", unit: "1皿 80g", k: 130, p: 2, f: 9, c: 11, s: 0.8, fb: 1, est: true },
+  { id: "hiyayakko", cat: "dish", name: "冷奴", unit: "1皿", k: 60, p: 5, f: 3, c: 2.5, s: 0.5, fb: 0.5, est: true },
+  { id: "tamagoyaki", cat: "dish", name: "卵焼き", unit: "2切れ 60g", k: 90, p: 6, f: 6, c: 4, s: 0.8, fb: 0, est: true },
+  { id: "chawanmushi", cat: "dish", name: "茶碗蒸し", unit: "1個", k: 80, p: 7, f: 4, c: 3, s: 1.2, fb: 0.3, est: true },
+  { id: "miso", cat: "dish", name: "味噌汁", unit: "1杯", k: 40, p: 3, f: 1.5, c: 4, s: 1.5, fb: 0.5, est: true },
+  { id: "tonjiru", cat: "dish", name: "豚汁", unit: "1杯", k: 150, p: 8, f: 8, c: 11, s: 2, fb: 2.5, est: true },
+  { id: "stew", cat: "dish", name: "クリームシチュー", unit: "1皿", k: 350, p: 13, f: 18, c: 30, s: 2, fb: 3, est: true },
+  { id: "gratin", cat: "dish", name: "グラタン", unit: "1皿", k: 500, p: 20, f: 28, c: 40, s: 2.5, fb: 2, est: true },
+  { id: "nabe", cat: "dish", name: "寄せ鍋", unit: "1人前", k: 300, p: 25, f: 10, c: 20, s: 4, fb: 5, est: true },
+  { id: "gyudon", cat: "dish", name: "牛丼（並）", unit: "1杯", k: 650, p: 20, f: 25, c: 88, s: 2.7, fb: 1.5, est: true },
+  { id: "oyakodon", cat: "dish", name: "親子丼", unit: "1杯", k: 700, p: 30, f: 18, c: 100, s: 3.5, fb: 2, est: true },
+  { id: "katsudon", cat: "dish", name: "カツ丼", unit: "1杯", k: 900, p: 32, f: 30, c: 120, s: 4, fb: 2, est: true },
+  { id: "tendon", cat: "dish", name: "天丼", unit: "1杯", k: 800, p: 20, f: 22, c: 125, s: 3.5, fb: 2, est: true },
+  { id: "kaisendon", cat: "dish", name: "海鮮丼", unit: "1杯", k: 600, p: 30, f: 8, c: 95, s: 2, fb: 1, est: true },
+  { id: "curry", cat: "dish", name: "カレーライス", unit: "1皿", k: 750, p: 20, f: 25, c: 110, s: 3, fb: 3.5, est: true },
+  { id: "friedrice", cat: "dish", name: "チャーハン", unit: "1皿", k: 650, p: 15, f: 22, c: 95, s: 3, fb: 2, est: true },
+  { id: "omurice", cat: "dish", name: "オムライス", unit: "1皿", k: 750, p: 22, f: 28, c: 100, s: 3.5, fb: 2.5, est: true },
+  { id: "sushi", cat: "dish", name: "にぎり寿司", unit: "10貫", k: 550, p: 25, f: 8, c: 90, s: 3.5, fb: 1, est: true },
+  { id: "yakisoba", cat: "dish", name: "焼きそば", unit: "1皿", k: 550, p: 15, f: 20, c: 75, s: 3.5, fb: 4, est: true },
+  { id: "napolitan", cat: "dish", name: "ナポリタン", unit: "1皿", k: 650, p: 18, f: 20, c: 95, s: 3.5, fb: 4, est: true },
+  { id: "meatsauce", cat: "dish", name: "ミートソーススパゲッティ", unit: "1皿", k: 700, p: 25, f: 22, c: 95, s: 3.5, fb: 5.5, est: true },
+  { id: "peperoncino", cat: "dish", name: "ペペロンチーノ", unit: "1皿", k: 600, p: 15, f: 20, c: 85, s: 3, fb: 4, est: true },
+  { id: "kakeudon", cat: "dish", name: "かけうどん", unit: "1杯", k: 320, p: 9, f: 1.5, c: 65, s: 5.5, fb: 3, est: true },
+  { id: "kitsune", cat: "dish", name: "きつねうどん", unit: "1杯", k: 420, p: 14, f: 9, c: 68, s: 5.5, fb: 3.5, est: true },
+  { id: "zarusoba", cat: "dish", name: "ざるそば", unit: "1枚", k: 300, p: 12, f: 2, c: 58, s: 2.5, fb: 5, est: true },
+  { id: "ramen", cat: "dish", name: "ラーメン（醤油）", unit: "1杯", k: 500, p: 20, f: 15, c: 70, s: 6, fb: 3, est: true },
+  { id: "ramen-m", cat: "dish", name: "味噌ラーメン", unit: "1杯", k: 650, p: 25, f: 20, c: 85, s: 7, fb: 5, est: true },
+  { id: "ramen-t", cat: "dish", name: "とんこつラーメン", unit: "1杯", k: 600, p: 23, f: 22, c: 75, s: 6, fb: 3, est: true },
+  { id: "tsukemen", cat: "dish", name: "つけ麺", unit: "1杯", k: 700, p: 28, f: 18, c: 105, s: 7, fb: 5, est: true },
+  { id: "cupnoodle", cat: "dish", name: "カップ麺（しょうゆ）", unit: "1個", k: 350, p: 10, f: 15, c: 45, s: 5, fb: 2, est: true },
+  { id: "okonomi", cat: "dish", name: "お好み焼き", unit: "1枚", k: 550, p: 20, f: 25, c: 60, s: 3, fb: 4, est: true },
+  { id: "takoyaki", cat: "dish", name: "たこ焼き", unit: "6個", k: 360, p: 12, f: 17, c: 40, s: 2, fb: 2, est: true },
+  { id: "pizza", cat: "dish", name: "ピザ", unit: "Mサイズ1切れ", k: 230, p: 10, f: 10, c: 25, s: 1.3, fb: 1.5, est: true },
+  { id: "burger", cat: "dish", name: "ハンバーガー", unit: "1個", k: 260, p: 13, f: 9.5, c: 31, s: 1.4, fb: 1.5, est: true },
+  { id: "cheeseburger", cat: "dish", name: "チーズバーガー", unit: "1個", k: 310, p: 16, f: 13, c: 31, s: 1.8, fb: 1.5, est: true },
+  { id: "fries", cat: "dish", name: "フライドポテト", unit: "Mサイズ", k: 410, p: 5, f: 20, c: 52, s: 0.8, fb: 4.5, est: true },
   // 飲み物・間食
-  { id: "coffee",    cat: "drink", name: "コーヒー（ブラック）", unit: "1杯 200ml",     k: 8,   p: 0.4,  f: 0,    c: 1.4 },
-  { id: "oj",        cat: "drink", name: "オレンジジュース",    unit: "コップ1杯 200ml", k: 92, p: 1.4,  f: 0.2,  c: 22.0 },
-  { id: "cola",      cat: "drink", name: "コーラ",              unit: "1缶 350ml",      k: 161, p: 0.4,  f: 0,    c: 40.0 },
-  { id: "beer",      cat: "drink", name: "ビール",              unit: "1缶 350ml",      k: 140, p: 1.1,  f: 0,    c: 10.9 },
-  { id: "almond",    cat: "drink", name: "アーモンド",          unit: "10粒 10g",       k: 61,  p: 2.0,  f: 5.2,  c: 2.1 },
-  { id: "bar",       cat: "drink", name: "プロテインバー",      unit: "1本",            k: 200, p: 15.0, f: 9.0,  c: 16.0, est: true },
+  { id: "coffee", cat: "drink", name: "コーヒー（ブラック）", unit: "1杯 200ml", k: 8, p: 0.4, f: 0, c: 1.4, s: 0, fb: 0 },
+  { id: "latte", cat: "drink", name: "カフェラテ", unit: "Mサイズ 300ml", k: 130, p: 6.5, f: 7, c: 10, s: 0.2, fb: 0, est: true },
+  { id: "cancoffee", cat: "drink", name: "缶コーヒー（加糖）", unit: "1本 185g", k: 70, p: 1.3, f: 0.6, c: 15, s: 0.1, fb: 0, est: true },
+  { id: "greentea", cat: "drink", name: "お茶（緑茶・麦茶など）", unit: "1杯", k: 0, p: 0, f: 0, c: 0, s: 0, fb: 0 },
+  { id: "oj", cat: "drink", name: "オレンジジュース", unit: "コップ1杯 200ml", k: 92, p: 1.4, f: 0.2, c: 22, s: 0, fb: 0.4 },
+  { id: "applejuice", cat: "drink", name: "りんごジュース", unit: "コップ1杯 200ml", k: 86, p: 0.2, f: 0.2, c: 23, s: 0, fb: 0 },
+  { id: "vegjuice", cat: "drink", name: "野菜ジュース", unit: "1本 200ml", k: 70, p: 1.5, f: 0, c: 15, s: 0.2, fb: 1.4, est: true },
+  { id: "cola", cat: "drink", name: "コーラ", unit: "1缶 350ml", k: 161, p: 0.4, f: 0, c: 40, s: 0, fb: 0 },
+  { id: "sports", cat: "drink", name: "スポーツドリンク", unit: "1本 500ml", k: 105, p: 0, f: 0, c: 26, s: 0.6, fb: 0, est: true },
+  { id: "energy", cat: "drink", name: "エナジードリンク", unit: "1本 250ml", k: 115, p: 0, f: 0, c: 28, s: 0.3, fb: 0, est: true },
+  { id: "beer", cat: "drink", name: "ビール", unit: "1缶 350ml", k: 140, p: 1.1, f: 0, c: 10.9, s: 0, fb: 0 },
+  { id: "highball", cat: "drink", name: "ハイボール", unit: "1缶 350ml", k: 100, p: 0, f: 0, c: 0, s: 0, fb: 0, est: true },
+  { id: "chuhai", cat: "drink", name: "酎ハイ（レモン）", unit: "1缶 350ml", k: 180, p: 0, f: 0, c: 10, s: 0, fb: 0, est: true },
+  { id: "sake", cat: "drink", name: "日本酒", unit: "1合 180ml", k: 193, p: 0.7, f: 0, c: 8.8, s: 0, fb: 0 },
+  { id: "wine", cat: "drink", name: "ワイン（赤）", unit: "グラス1杯 120ml", k: 82, p: 0.2, f: 0, c: 1.8, s: 0, fb: 0 },
+  { id: "almond", cat: "drink", name: "アーモンド", unit: "10粒 10g", k: 61, p: 2, f: 5.2, c: 2.1, s: 0, fb: 1 },
+  { id: "walnut", cat: "drink", name: "くるみ", unit: "10g", k: 71, p: 1.5, f: 6.9, c: 1.2, s: 0, fb: 0.8 },
+  { id: "nuts", cat: "drink", name: "ミックスナッツ", unit: "25g", k: 155, p: 5, f: 14, c: 4.5, s: 0.1, fb: 1.8, est: true },
+  { id: "bar", cat: "drink", name: "プロテインバー", unit: "1本", k: 200, p: 15, f: 9, c: 16, s: 0.3, fb: 2, est: true },
+  { id: "choco", cat: "drink", name: "チョコレート（ミルク）", unit: "1/2枚 25g", k: 138, p: 1.8, f: 8.5, c: 14, s: 0.1, fb: 1 },
+  { id: "chips", cat: "drink", name: "ポテトチップス", unit: "1袋 60g", k: 325, p: 2.8, f: 20.5, c: 32.8, s: 0.6, fb: 2.5 },
+  { id: "cookie", cat: "drink", name: "クッキー", unit: "2枚 20g", k: 102, p: 1.1, f: 5.5, c: 12.5, s: 0.1, fb: 0.3 },
+  { id: "senbei", cat: "drink", name: "せんべい", unit: "2枚 20g", k: 74, p: 1.5, f: 0.2, c: 16.8, s: 0.3, fb: 0.1 },
+  { id: "dorayaki", cat: "drink", name: "どら焼き", unit: "1個 80g", k: 234, p: 5.3, f: 2.5, c: 47.1, s: 0.2, fb: 2.5 },
+  { id: "daifuku", cat: "drink", name: "大福", unit: "1個 70g", k: 156, p: 3.2, f: 0.4, c: 37, s: 0.1, fb: 1.3 },
+  { id: "cake", cat: "drink", name: "ショートケーキ", unit: "1個 110g", k: 350, p: 7, f: 15, c: 47, s: 0.2, fb: 0.7, est: true },
+  { id: "icecream", cat: "drink", name: "アイスクリーム", unit: "カップ1個 120ml", k: 200, p: 3.5, f: 10, c: 25, s: 0.2, fb: 0, est: true },
+  { id: "gummy", cat: "drink", name: "グミ", unit: "1袋 50g", k: 170, p: 3.5, f: 0, c: 39, s: 0, fb: 0, est: true },
 ];
 
 const MEALS = [
@@ -762,10 +938,12 @@ function load() {
     myFoods: d.myFoods || [],
     recent: d.recent || [],                            // 最近使った食品の id（新しい順）
     sets: d.sets || [],                                // セット { id, name, items: [記録と同じ形（id・meal なし）] }
-    weights: d.weights || {},                          // 体重 { "YYYY-MM-DD": kg }
+    weights: d.weights || {},                          // 体重 { "YYYY-MM-DD": kg }。消した日は null（同期で「消した」と伝えるため）
+    weightAt: d.weightAt || {},                        // 体重を日ごとに最後に変えた時刻(ms)
+    deleted: d.deleted || {},                          // 消したマイ食品・セット { id: 消した時刻(ms) }
     // ↓ クラウド同期（firebase-sync.js）用。どの日・設定が、いつ変わり、まだ送っていないか
     dayAt: d.dayAt || {},                              // { "YYYY-MM-DD": 最後に変えた時刻(ms) }
-    settingsAt: d.settingsAt || 0,                     // profile / mode / manual / myFoods / sets / weights を最後に変えた時刻
+    settingsAt: d.settingsAt || 0,                     // profile / mode / manual を最後に変えた時刻
     dirtyDays: d.dirtyDays || [],                      // まだクラウドに送っていない日
     settingsDirty: !!d.settingsDirty,
   };
@@ -789,6 +967,24 @@ function touchSettings() {
   state.settingsAt = Date.now();
   state.settingsDirty = true;
 }
+// マイ食品・セットは1件ずつ、体重は1日ずつ、変えた時刻を持たせる。同期のときに両方の端末の分を合わせるため
+// （まとめて上書きすると、片方の端末で入れた体重などが消える）
+function markDirty() { state.settingsDirty = true; }
+function addItem(list, item) {
+  item.at = Date.now(); delete state.deleted[item.id];
+  list.unshift(item); markDirty();
+}
+function removeItem(list, i) {
+  const [x] = list.splice(i, 1);
+  state.deleted[x.id] = Date.now(); markDirty();
+  return x;
+}
+function restoreItem(list, i, x) {
+  x.at = Date.now(); delete state.deleted[x.id];
+  list.splice(Math.min(i, list.length), 0, x); markDirty();
+}
+function setWeight(d, kg) { state.weights[d] = kg; state.weightAt[d] = Date.now(); markDirty(); }   // kg が null なら削除
+function weightDays() { return Object.keys(state.weights).filter(d => state.weights[d] != null).sort(); }
 
 /* ==========================================================================
    計算
@@ -808,10 +1004,33 @@ function calcTargets(pr) {
 function targets() {
   return state.mode === "manual" && state.manual ? state.manual : calcTargets(state.profile);
 }
+// s（塩分）・fb（食物繊維）は値の無い記録がある（以前の記録・手入力で空けたもの）。その件数を noS / noFb に数える
 function totals(entries) {
-  const t = { k: 0, p: 0, f: 0, c: 0 };
-  for (const e of entries) { t.k += e.k * e.qty; t.p += e.p * e.qty; t.f += e.f * e.qty; t.c += e.c * e.qty; }
+  const t = { k: 0, p: 0, f: 0, c: 0, s: 0, fb: 0, noS: 0, noFb: 0 };
+  for (const e of entries) {
+    t.k += e.k * e.qty; t.p += e.p * e.qty; t.f += e.f * e.qty; t.c += e.c * e.qty;
+    if (e.s != null) t.s += e.s * e.qty; else t.noS++;
+    if (e.fb != null) t.fb += e.fb * e.qty; else t.noFb++;
+  }
   return t;
+}
+// 塩分と食物繊維の1日の目安（日本人の食事摂取基準 2020年版の成人の目標量）。塩分は上限、食物繊維は下限
+function extraGoals() {
+  const m = state.profile.sex !== "f";
+  return { s: m ? 7.5 : 6.5, fb: m ? 21 : 18 };
+}
+// 記録・マイ食品に値を写すときに、塩分・食物繊維も持っていれば写す
+function copyExtra(dst, src) {
+  if (src.s != null) dst.s = src.s;
+  if (src.fb != null) dst.fb = src.fb;
+  return dst;
+}
+// 「塩分 3.2 / 7.5g ・ 食物繊維 8.1 / 21g」。値の無い記録があれば「一部の記録は値なし」と添える
+function extraHtml(t, days = 1) {
+  const g = extraGoals(), miss = t.noS || t.noFb;
+  return `<span class="${t.s > g.s * days ? "over" : ""}">塩分 <b class="num">${r1(t.s)}</b><small> / ${g.s}g 未満</small></span>` +
+    `<span>食物繊維 <b class="num">${r1(t.fb)}</b><small> / ${g.fb}g 以上</small></span>` +
+    (miss ? '<span class="miss">一部の記録は値なし</span>' : "");
 }
 // PFC バランスは「各栄養素のカロリー ÷ 3つの合計」。アルコールの分は入れない
 function ratio(t) {
@@ -918,6 +1137,10 @@ function renderToday() {
     <div>残り C<b class="num">${left(t.c, g.c)}g</b></div>`;
 
   $("#ratio").innerHTML = ratioHtml(t, g, "PFCバランス");
+  $("#extra").innerHTML = extraHtml(t);
+  const wk = state.weights[day];
+  $("#todayWeight").innerHTML = `<span class="lbl">体重</span>` +
+    (wk != null ? `<span class="v num">${wk.toFixed(1)} kg</span>` : `<span class="add">${day === ymd(new Date()) ? "今日の体重を記録" : "この日の体重を記録"}</span>`) + CHEVRON;
 
   // 食事ごと
   $("#meals").innerHTML = MEALS.map(m => {
@@ -1191,6 +1414,7 @@ function addCopies(items, meal, msg) {
   const added = items.map(e => {
     const c = { id: uid(), meal, foodId: e.foodId, name: e.name, unit: e.unit, k: e.k, p: e.p, f: e.f, c: e.c, qty: e.qty };
     if (e.est) c.est = true;
+    copyExtra(c, e);
     return c;
   });
   list.push(...added);
@@ -1219,8 +1443,8 @@ function openSaveSet(meal) {
   $("#setSave").onclick = () => {
     const name = $("#setName").value.trim();
     if (!name) { $("#setName").focus(); toast("名前を入れてください"); return; }
-    state.sets.unshift({ id: "set-" + uid(), name, items: items.map(({ id, meal, ...rest }) => rest) });
-    touchSettings(); save(); closeSheet();
+    addItem(state.sets, { id: "set-" + uid(), name, items: items.map(({ id, meal, ...rest }) => rest) });
+    save(); closeSheet();
     toast(`${name}をセットに保存しました`);
   };
 }
@@ -1238,6 +1462,7 @@ function openAmount(food, meal, entry) {
       <button id="qPlus" aria-label="増やす">＋</button>
     </div>
     <div class="preview num" id="qPreview"></div>
+    <p class="hint num" id="qExtra" style="text-align:center;margin-top:var(--s2)"></p>
     <div class="field" style="margin-top:var(--s4)"><span class="lbl">食事</span>
       <div class="seg" id="mealSeg">${MEALS.map(m => `<button data-v="${m.id}">${m.name}</button>`).join("")}</div>
     </div>
@@ -1248,6 +1473,8 @@ function openAmount(food, meal, entry) {
   const input = $("#qInput");
   const preview = () => {
     $("#qPreview").innerHTML = `<div>kcal<b>${r0(src.k * qty)}</b></div><div>P<b>${r1(src.p * qty)}</b></div><div>F<b>${r1(src.f * qty)}</b></div><div>C<b>${r1(src.c * qty)}</b></div>`;
+    $("#qExtra").textContent = src.s != null || src.fb != null
+      ? `塩分 ${src.s != null ? r1(src.s * qty) + "g" : "—"}・食物繊維 ${src.fb != null ? r1(src.fb * qty) + "g" : "—"}` : "";
   };
   const update = () => {
     input.value = fmtQty(qty);
@@ -1280,6 +1507,7 @@ function openAmount(food, meal, entry) {
       const e = { id: uid(), meal: mealId, foodId: food.id, name: food.name, unit: food.unit,
                   k: food.k, p: food.p, f: food.f, c: food.c, qty };
       if (food.est) e.est = true;
+      copyExtra(e, food);
       (state.days[day] = state.days[day] || []).push(e);
       state.recent = [food.id, ...state.recent.filter(id => id !== food.id)].slice(0, 20);
       toast(`${food.name}を追加しました`);
@@ -1302,18 +1530,18 @@ function myFoodRow(entry) {
     : '<button class="action-row" id="qMyFood">マイ食品に登録</button>';
 }
 function saveAsMyFood(entry) {
-  const food = { id: "my-" + uid(), name: entry.name, unit: entry.unit, k: entry.k, p: entry.p, f: entry.f, c: entry.c };
+  const food = copyExtra({ id: "my-" + uid(), name: entry.name, unit: entry.unit, k: entry.k, p: entry.p, f: entry.f, c: entry.c }, entry);
   if (entry.est) food.est = true;
-  state.myFoods.unshift(food);
+  addItem(state.myFoods, food);
   state.recent = [food.id, ...state.recent].slice(0, 20);
-  touchSettings(); save();
+  save();
   return food;
 }
 
 // 3) 手入力
 // prefill：成分表示から読み取った値など（{ name, unit, k, p, f, c, note }）。あれば欄に入れて開く
 function openManual(meal, prefill) {
-  const v = { name: "", unit: "1食", k: "", p: "", f: "", c: "", ...(prefill || {}) };
+  const v = { name: "", unit: "1食", k: "", p: "", f: "", c: "", s: "", fb: "", ...(prefill || {}) };
   openSheet("手入力", `
     <button class="btn block photo-btn" id="labelBtn">${CAMERA}栄養成分表示を撮って入力</button>
     ${prefill && prefill.note !== undefined ? `<p class="hint read-note">成分表示から読み取りました。数字が表示と合っているか確かめてください。${prefill.note ? esc(prefill.note) : ""}</p>` : ""}
@@ -1324,6 +1552,10 @@ function openManual(meal, prefill) {
       <div class="field"><label for="mP">P (g)</label><input id="mP" type="number" inputmode="decimal" placeholder="0" value="${v.p}"></div>
       <div class="field"><label for="mF">F (g)</label><input id="mF" type="number" inputmode="decimal" placeholder="0" value="${v.f}"></div>
       <div class="field"><label for="mC">C (g)</label><input id="mC" type="number" inputmode="decimal" placeholder="0" value="${v.c}"></div>
+    </div>
+    <div class="grid2">
+      <div class="field"><label for="mS">食塩相当量 (g)</label><input id="mS" type="number" inputmode="decimal" placeholder="任意" value="${v.s}"></div>
+      <div class="field"><label for="mFb">食物繊維 (g)</label><input id="mFb" type="number" inputmode="decimal" placeholder="任意" value="${v.fb}"></div>
     </div>
     <p class="hint">kcal を空けておくと P×4 + F×9 + C×4 で計算する。パッケージの栄養成分表示をそのまま写すのがおすすめ（炭水化物は「糖質＋食物繊維」の合計）。</p>
     <label class="switch-row"><span>マイ食品に保存</span><input type="checkbox" class="switch" id="mSave" checked></label>
@@ -1337,7 +1569,7 @@ function openManual(meal, prefill) {
   // 書きかけの名前などは残したまま、成分表示の数字だけ読み取って戻ってくる
   $("#labelBtn").onclick = () => {
     const draft = { name: $("#mName").value.trim(), unit: $("#mUnit").value.trim() || "1食",
-                    k: $("#mK").value, p: $("#mP").value, f: $("#mF").value, c: $("#mC").value };
+                    k: $("#mK").value, p: $("#mP").value, f: $("#mF").value, c: $("#mC").value, s: $("#mS").value, fb: $("#mFb").value };
     startLabel(meal, draft);
   };
   $("#mNext").onclick = () => {
@@ -1347,7 +1579,10 @@ function openManual(meal, prefill) {
     const p = n("#mP"), f = n("#mF"), c = n("#mC");
     const k = $("#mK").value.trim() ? n("#mK") : p * 4 + f * 9 + c * 4;
     const food = { id: "my-" + uid(), name, unit: $("#mUnit").value.trim() || "1食", k, p, f, c };
-    if ($("#mSave").checked) { state.myFoods.unshift(food); touchSettings(); save(); }
+    // 塩分・食物繊維は空けてよい（空けたら「値なし」として扱い、0 とはしない）
+    if ($("#mS").value.trim()) food.s = n("#mS");
+    if ($("#mFb").value.trim()) food.fb = n("#mFb");
+    if ($("#mSave").checked) { addItem(state.myFoods, food); save(); }
     openAmount(food, meal);
   };
 }
@@ -1444,6 +1679,7 @@ async function runLabel(img) {
     name: draft.name || res.name || "",
     unit: res.basis || draft.unit,
     k: num(res.kcal), p: num(res.p), f: num(res.f), c: num(res.c),
+    s: res.salt >= 0 ? num(res.salt) : draft.s || "", fb: res.fiber >= 0 ? num(res.fiber) : draft.fb || "",
     note: `${res.note ? res.note + "。" : ""}（今回 約${Math.max(1, Math.round(res.yen))}円）`,
   });
 }
@@ -1559,7 +1795,7 @@ function openPhotoResult(res, img) {
     const list = state.days[day] || (state.days[day] = []);
     for (const it of picked) {
       list.push({ id: uid(), meal: mealId, foodId: "photo", name: it.name, unit: it.amount,
-                  k: it.kcal, p: it.p, f: it.f, c: it.c, qty: it.qty, est: true });
+                  k: it.kcal, p: it.p, f: it.f, c: it.c, s: it.salt, fb: it.fiber, qty: it.qty, est: true });
     }
     touchDay(day); save(); closeSheet(); renderToday();
     toast(`写真から${picked.length}品を追加しました`);
@@ -1612,10 +1848,11 @@ function renderHistory() {
 
   // 平均は記録した日だけで割る（つけ忘れた日を0kcalとして数えない）
   const logged = rows.filter(r => r.n);
-  const avg = { k: 0, p: 0, f: 0, c: 0 };
-  logged.forEach(r => { for (const k in avg) avg[k] += r.t[k] / logged.length; });
+  const avg = { k: 0, p: 0, f: 0, c: 0, s: 0, fb: 0, noS: 0, noFb: 0 };
+  logged.forEach(r => { for (const k in avg) avg[k] += k.startsWith("no") ? r.t[k] : r.t[k] / logged.length; });
   $("#avgStats").innerHTML = `<div>kcal<b class="num">${r0(avg.k)}</b></div><div>P<b class="num">${r0(avg.p)}g</b></div><div>F<b class="num">${r0(avg.f)}g</b></div><div>C<b class="num">${r0(avg.c)}g</b></div>`;
   $("#avgRatio").innerHTML = ratioHtml(avg, g, `直近${range}日のうち ${logged.length}日分`);
+  $("#avgExtra").innerHTML = logged.length ? extraHtml(avg) : "";
 
   const all = Object.keys(state.days).filter(d => state.days[d].length).sort().reverse();
   $("#dayList").innerHTML = all.length ? all.slice(0, 60).map(d => {
@@ -1627,7 +1864,7 @@ function renderHistory() {
 
 // 体重。いちばん新しい値と、表示している期間での増減。グラフは記録のある日を線でつなぐ
 function renderWeight(ds) {
-  const all = Object.keys(state.weights).sort();
+  const all = weightDays();
   if (!all.length) {
     $("#weightNow").innerHTML = "";
     $("#weightChart").innerHTML = '<div class="empty">「記録」から体重を入れると、ここに推移が出る。いちばん新しい体重で目標も計算し直す</div>';
@@ -1662,7 +1899,7 @@ function lineChart(ds, val) {
 // 体重を記録する。いちばん新しい日の値は「からだ」の体重にも入れて、目標を計算し直す
 function openWeight(d0) {
   let d = d0 || ymd(new Date());
-  const latest = () => { const ks = Object.keys(state.weights).sort(); return ks.length ? state.weights[ks[ks.length - 1]] : state.profile.weight; };
+  const latest = () => { const ks = weightDays(); return ks.length ? state.weights[ks[ks.length - 1]] : state.profile.weight; };
   const draw = () => {
     const has = state.weights[d] != null;
     openSheet("体重を記録", `
@@ -1678,21 +1915,22 @@ function openWeight(d0) {
     $("#wSave").onclick = () => {
       const kg = Math.round(parseFloat($("#wKg").value) * 10) / 10;
       if (!(kg >= 25 && kg <= 250)) { $("#wKg").focus(); toast("体重を入れてください"); return; }
-      state.weights[d] = kg;
-      const newest = Object.keys(state.weights).sort().pop() === d;
-      if (newest) state.profile.weight = kg;
-      touchSettings(); save(); closeSheet(); renderAll();
+      setWeight(d, kg);
+      const newest = weightDays().pop() === d;
+      if (newest && state.profile.weight !== kg) { state.profile.weight = kg; touchSettings(); }
+      save(); closeSheet(); renderAll();
       toast(newest && state.mode === "auto" ? `${kg.toFixed(1)}kg を記録し、目標を計算し直しました` : `${kg.toFixed(1)}kg を記録しました`);
     };
     if (has) $("#wDelete").onclick = () => {
-      delete state.weights[d];
-      touchSettings(); save(); closeSheet(); renderAll();
+      setWeight(d, null);
+      save(); closeSheet(); renderAll();
       toast("体重の記録を削除しました");
     };
   };
   draw();
 }
 $("#weightBtn").onclick = () => openWeight();
+$("#todayWeight").onclick = () => openWeight(day);
 
 // 棒グラフ。目標を点線で重ね、目標の1.1倍を超えた日は棒を薄くする。記録のない日は棒を出さない
 function barChart(rows, val, goal, color) {
@@ -1772,22 +2010,22 @@ $("#setList").onclick = e => {
   const b = e.target.closest("[data-delset]"); if (!b) return;
   const i = state.sets.findIndex(x => x.id === b.dataset.delset);
   if (i < 0) return;
-  const [st] = state.sets.splice(i, 1);
-  touchSettings(); save(); renderSettings();
+  const st = removeItem(state.sets, i);
+  save(); renderSettings();
   toast(`${st.name}を削除しました`, () => {
-    state.sets.splice(Math.min(i, state.sets.length), 0, st);
-    touchSettings(); save(); renderSettings();
+    restoreItem(state.sets, i, st);
+    save(); renderSettings();
   });
 };
 // マイ食品を消す（過去の記録は値を写して持っているので残る）。少しの間は「元に戻す」で戻せる
 function deleteMyFood(id) {
   const i = state.myFoods.findIndex(x => x.id === id);
   if (i < 0) return;
-  const [f] = state.myFoods.splice(i, 1);
-  touchSettings(); save(); renderSettings();
+  const f = removeItem(state.myFoods, i);
+  save(); renderSettings();
   toast(`${f.name}を削除しました`, () => {
-    state.myFoods.splice(Math.min(i, state.myFoods.length), 0, f);
-    touchSettings(); save(); renderSettings();
+    restoreItem(state.myFoods, i, f);
+    save(); renderSettings();
   });
 }
 
@@ -1808,15 +2046,22 @@ $("#importFile").onchange = async e => {
     const d = JSON.parse(await file.text());
     if (!d || typeof d.days !== "object") throw new Error("MEAL LOG の書き出しファイルではありません");
     if (!confirm("今のデータを、読み込んだファイルの内容で置き換えますか？")) return;
-    const { days, profile, mode, manual, myFoods, recent, sets, weights } = d;
+    const { days, profile, mode, manual, myFoods, recent, sets, weights, weightAt, deleted } = d;
     // 読み込んだ内容を「今いちばん新しい」ものとして扱い、同期で他の端末へ広げる。
     // ファイルに無い日は空にして、クラウドから古い記録が戻ってこないようにする
     const before = Object.keys(state.days);
-    localStorage.setItem(KEY, JSON.stringify({ days, profile, mode, manual, myFoods, recent, sets, weights }));
+    const oldIds = [...state.myFoods, ...state.sets].map(x => x.id), oldWeights = Object.keys(state.weights);
+    localStorage.setItem(KEY, JSON.stringify({ days, profile, mode, manual, myFoods, recent, sets, weights, weightAt, deleted }));
     state = load();
     for (const k of before) if (!state.days[k]) state.days[k] = [];
     Object.keys(state.days).forEach(touchDay);
     touchSettings();
+    // マイ食品・セット・体重も、ファイルの内容をいちばん新しいものにする。ファイルに無いものは「消した」として広げる
+    const now = Date.now(), keep = new Set([...state.myFoods, ...state.sets].map(x => x.id));
+    [...state.myFoods, ...state.sets].forEach(x => { x.at = now; delete state.deleted[x.id]; });
+    oldIds.forEach(id => { if (!keep.has(id)) state.deleted[id] = now; });
+    for (const d of oldWeights) if (!(d in state.weights)) state.weights[d] = null;
+    Object.keys(state.weights).forEach(d => { state.weightAt[d] = now; });
     save(); renderAll(); toast("読み込みました");
   } catch (err) { alert("読み込めませんでした：" + err.message); }
 };
