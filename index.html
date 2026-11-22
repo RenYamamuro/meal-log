@@ -422,6 +422,11 @@ body { min-height: calc(100dvh + 1px); }
 /* ---------- 写真で判定 ---------- */
 .photo-btn { display: flex; align-items: center; justify-content: center; gap: var(--s2); margin-bottom: var(--s3); }
 .photo-btn svg { width: 20px; height: 20px; }
+.ai-btns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-bottom: var(--s3); }
+.ai-btns .photo-btn { margin-bottom: 0; }
+textarea { width: 100%; border: 0; border-radius: var(--r-sm); background: var(--fill); padding: 11px var(--s3); font: inherit; font-size: var(--t-md); color: var(--ink); min-height: 120px; resize: vertical; outline: none; }
+textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
+.ai-src { margin: 0 0 var(--s3); padding: var(--s3); border-radius: var(--r-md); background: var(--panel); color: var(--ink-2); font-size: var(--t-sm); white-space: pre-wrap; }
 .read-note { margin: 0 0 var(--s3); padding: var(--s3); border-radius: var(--r-md); background: var(--accent-wash); color: var(--ink-2); }
 .photo-prev { display: block; width: 100%; max-height: 240px; object-fit: cover; border-radius: var(--r-md); margin-bottom: var(--s3); }
 .ai-item { display: grid; grid-template-columns: auto 1fr auto; gap: 2px var(--s3); align-items: center; }
@@ -1074,6 +1079,7 @@ function toast(msg, undo) {
 
 const CAMERA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
                '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+const PENCIL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
 const CHEVRON = '<svg class="chev" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" ' +
                 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 1.5 7 7l-5.5 5.5"/></svg>';
 
@@ -1347,7 +1353,10 @@ function openPicker(meal) {
   const chips = [{ id: "recent", name: "最近" }, { id: "set", name: "セット" }, { id: "my", name: "マイ食品" }, ...CATS];
   const last = lastMeal(pick.meal);
   openSheet(`${MEALS.find(m => m.id === pick.meal).name}に追加`, `
-    <button class="btn primary block photo-btn" id="photoBtn">${CAMERA}写真で判定する</button>
+    <div class="ai-btns">
+      <button class="btn primary photo-btn" id="photoBtn">${CAMERA}写真で判定</button>
+      <button class="btn photo-btn" id="textBtn">${PENCIL}文章で判定</button>
+    </div>
     ${last ? `<div class="foodlist" style="margin-bottom:var(--s3)"><button class="item" id="copyLast">
       <span class="n">前回の${MEALS.find(m => m.id === pick.meal).name}をコピー</span><span class="kc num">${r0(totals(last.items).k)} kcal</span>${CHEVRON}
       <span class="sub"><span class="num">${mdw(last.d)}</span><span class="names">${esc(last.items.map(e => e.name).join("、"))}</span></span></button></div>` : ""}
@@ -1368,6 +1377,7 @@ function openPicker(meal) {
   if (last) $("#copyLast").onclick = () => addCopies(last.items, pick.meal, `${mdw(last.d)}の${MEALS.find(m => m.id === pick.meal).name}をコピーしました`);
   $("#manualBtn").onclick = () => openManual(pick.meal);
   $("#photoBtn").onclick = () => startPhoto(pick.meal);
+  $("#textBtn").onclick = () => startText(pick.meal);
   renderPicker();
 }
 function renderPicker() {
@@ -1740,27 +1750,82 @@ async function runPhoto(img, memo) {
   openPhotoResult(res, img);
 }
 
+// 文章で判定（写真なし）。食べたものを書くと、写真と同じ形で品目ごとに見積もる
+let lastText = "";
+function startText(meal, text) {
+  photoMeal = meal;
+  if (!needAIKey("文章で判定")) return;
+  openSheet("文章で判定", `
+    <div class="field"><label for="aiText">食べたもの</label>
+      <textarea id="aiText" placeholder="例：吉野家の牛丼並と味噌汁&#10;例：ご飯 茶碗1杯、鶏の唐揚げ4個、キャベツの千切り">${esc(text ?? lastText)}</textarea></div>
+    <p class="hint">店名・商品名・量を書くほど正確になる。量を書かないと、一般的な1人前として見積もる。</p>`, {
+    left: { id: "txBack", label: "戻る" },
+    right: { id: "txRun", label: "判定", primary: true },
+  });
+  $("#sheetBody").oninput = () => { sheet.dataset.dirty = "1"; };
+  $("#txBack").onclick = () => openPicker(meal);
+  $("#txRun").onclick = () => {
+    const t = $("#aiText").value.trim();
+    if (!t) { $("#aiText").focus(); toast("食べたものを書いてください"); return; }
+    lastText = t;
+    runText(t);
+  };
+  setTimeout(() => $("#aiText")?.focus(), 350);
+}
+async function runText(text) {
+  const run = String(Date.now());
+  openSheet("判定中…", `
+    <p class="ai-src">${esc(text)}</p>
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="hint" style="text-align:center">書いた内容から料理と量を見積もっています（5〜20秒ほど）</p>`);
+  sheet.dataset.run = run;
+  let res;
+  try {
+    const { analyzeMealText } = await import("./photo-ai.js");
+    res = await analyzeMealText({ apiKey: ai.apiKey, effort: ai.effort, text });
+  } catch (e) {
+    if (e.yen) recordAIUse(e.yen);
+    const msg = e.name === "PhotoAIError" || e.constructor?.name === "PhotoAIError" ? e.message : "判定できませんでした（" + (e.message || e) + "）";
+    if (sheet.dataset.run !== run) { toast(msg); return; }
+    openSheet("判定できませんでした", `
+      <p>${esc(msg)}</p>
+      <button class="btn primary block" id="aiAgain">もう一度判定する</button>
+      <button class="btn block" style="margin-top:var(--s2)" id="aiRewrite">書き直す</button>`);
+    $("#aiAgain").onclick = () => runText(text);
+    $("#aiRewrite").onclick = () => startText(photoMeal, text);
+    return;
+  }
+  recordAIUse(res.yen);
+  if (sheet.dataset.run !== run || !sheet.classList.contains("open")) { toast("判定が終わりましたが、画面を閉じていたので追加していません"); return; }
+  openPhotoResult(res, { text });
+}
+
 // 判定結果。品目ごとにチェックを外したり、量を 0.5 倍刻みで直したりしてから、まとめて記録する
-function openPhotoResult(res, img) {
+// src は写真なら { dataUrl }、文章なら { text }。撮り直し／書き直しの行き先と文言が変わる
+function openPhotoResult(res, src) {
   const items = res.items.map(it => ({ ...it, on: true, qty: 1 }));
   let mealId = photoMeal;
+  const isText = src.text != null;
+  const redo = { id: "aiRetake", label: isText ? "書き直す" : "撮り直す" };
+  const again = () => (isText ? startText(mealId, src.text) : startPhoto(mealId));
   if (!items.length) {
     openSheet("食事が見つかりませんでした", `
-      <img class="photo-prev" src="${img.dataUrl}" alt="">
-      <p>${esc(res.note || "写真から料理を見つけられませんでした。")}</p>
-      <button class="btn primary block" id="aiRetake">撮り直す</button>`);
-    $("#aiRetake").onclick = () => startPhoto(photoMeal);
+      ${isText ? `<p class="ai-src">${esc(src.text)}</p>` : `<img class="photo-prev" src="${src.dataUrl}" alt="">`}
+      <p>${esc(res.note || (isText ? "書いた内容から料理を見つけられませんでした。" : "写真から料理を見つけられませんでした。"))}</p>
+      <button class="btn primary block" id="aiRetake">${redo.label}</button>`);
+    $("#aiRetake").onclick = again;
     return;
   }
   openSheet("判定結果", `
+    ${isText ? `<p class="ai-src">${esc(src.text)}</p>` : ""}
     ${res.note ? `<p class="hint" style="margin-bottom:var(--s3)">${esc(res.note)}</p>` : ""}
     <div class="foodlist" id="aiList"></div>
     <div class="preview num" id="aiTotal" style="margin-top:var(--s3)"></div>
     <div class="field" style="margin-top:var(--s4)"><span class="lbl">食事</span>
       <div class="seg" id="aiMealSeg">${MEALS.map(m => `<button data-v="${m.id}">${m.name}</button>`).join("")}</div>
     </div>
-    <p class="hint">値は写真からの推定（目安）。今回の判定：約${Math.max(1, Math.round(res.yen))}円</p>`, {
-    left: { id: "aiRetake", label: "撮り直す" },
+    <p class="hint">値は${isText ? "文章" : "写真"}からの推定（目安）。今回の判定：約${Math.max(1, Math.round(res.yen))}円</p>`, {
+    left: redo,
     right: { id: "aiAdd", label: "追加", primary: true },
   });
   // 料金をかけて出した結果なので、引き下ろしで閉じて消えないようにする
@@ -1789,7 +1854,7 @@ function openPhotoResult(res, img) {
     if (b) { const it = items[+b.dataset.i]; it.qty = Math.max(0.5, it.qty + Number(b.dataset.dq)); render(); }
   };
   $("#aiMealSeg").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { mealId = b.dataset.v; render(); } };
-  $("#aiRetake").onclick = () => startPhoto(mealId);
+  $("#aiRetake").onclick = again;
   $("#aiAdd").onclick = () => {
     const picked = items.filter(it => it.on);
     const list = state.days[day] || (state.days[day] = []);
@@ -1798,7 +1863,8 @@ function openPhotoResult(res, img) {
                   k: it.kcal, p: it.p, f: it.f, c: it.c, s: it.salt, fb: it.fiber, qty: it.qty, est: true });
     }
     touchDay(day); save(); closeSheet(); renderToday();
-    toast(`写真から${picked.length}品を追加しました`);
+    toast(`${isText ? "文章" : "写真"}から${picked.length}品を追加しました`);
+    if (isText) lastText = "";
   };
   render();
 }

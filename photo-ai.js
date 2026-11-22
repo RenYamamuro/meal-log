@@ -2,6 +2,7 @@
 //
 // 食事の写真を Claude に送り、写っている料理ごとの量の見積もりと kcal / P / F / C を JSON で受け取る。
 // 商品の栄養成分表示の写真からは、書いてある数字をそのまま読み取る。
+// 写真が無いときは、食べたものを書いた文章から同じ形で見積もる。
 // サーバーを持たないアプリなので、ブラウザから直接 API を呼ぶ（SDK の dangerouslyAllowBrowser）。
 // API キーは本人がこの端末に入れたもので、この端末の localStorage にだけ置く（同期・書き出しには含めない）。
 //
@@ -22,6 +23,19 @@ const SYSTEM = `あなたは日本の管理栄養士です。食事の写真か�
 - note には、推定が大きくずれそうな点（見えない油、ソースの量、食べ残しが不明など）を短く書く。特になければ空文字
 - 食べ物が写っていない写真では items を空にし、note にその旨を書く
 - ユーザーのメモがあれば優先して反映する（例：「ご飯は半分残した」）`;
+
+// 文章から判定するとき。写真の代わりに、書いてある料理名・店・量から見積もる
+const TEXT_SYSTEM = `あなたは日本の管理栄養士です。ユーザーが文章で書いた食事から、料理・食品ごとに量を見積もり、エネルギーとPFCを推定します。
+
+- 料理は日本語で、ふだん呼ぶ名前にする（例：ご飯、豚の生姜焼き、味噌汁）。「定食」「セット」は、栄養が大きく違うものに分ける
+- 量が書いてあればそれに従う。書いていなければ一般的な1人前とし、amount に「1人前 約300g」「茶碗1杯 約150g」のように見積もった量を書く
+- 店名・商品名（例：吉野家の牛丼並、セブンのサラダチキン）があれば、その店・商品の一般的な値に寄せる
+- 値は日本食品標準成分表（八訂）を基準にし、調理に使った油・衣・ソース・ドレッシングの分も一般的な作り方で含める
+- kcal / p / f / c は、その料理の見積もった量の合計。p・f・c はグラム
+- salt は食塩相当量、fiber は食物繊維（どちらもグラム）。味付け・汁・たれの分も含める
+- confidence は見積もりの確からしさ（high / medium / low）。量や中身が書かれておらず幅が大きいものは low
+- note には、推定が大きくずれそうな点（量が分からない、ドレッシングの量など）を短く書く。特になければ空文字
+- 食事の内容が書かれていない文章では items を空にし、note にその旨を書く`;
 
 // 返してほしい形。Structured outputs で、この形の JSON だけが返ってくる
 const SCHEMA = {
@@ -114,7 +128,19 @@ export async function readNutritionLabel({ apiKey, imageBase64, mediaType }) {
   return { ...data, yen };
 }
 
-// 写真1枚と指示を送り、スキーマの形の JSON を受け取る（判定・読み取りで共通）
+/**
+ * 文章から食事を判定する（写真なし）。返す形は analyzeMealPhoto と同じ
+ * @param {{apiKey: string, effort: "low"|"medium", text: string}} opts
+ */
+export async function analyzeMealText({ apiKey, effort, text }) {
+  const { data, yen, usage } = await askWithImage({
+    apiKey, effort, system: TEXT_SYSTEM, schema: SCHEMA,
+    text: `食べたもの：\n${text}`,
+  });
+  return { items: data.items || [], note: data.note || "", yen, usage };
+}
+
+// 写真1枚（無くてもよい）と指示を送り、スキーマの形の JSON を受け取る（判定・読み取りで共通）
 async function askWithImage({ apiKey, effort, system, schema, imageBase64, mediaType, text }) {
   let mod;
   try { mod = await loadSdk(); }
@@ -135,7 +161,7 @@ async function askWithImage({ apiKey, effort, system, schema, imageBase64, media
       messages: [{
         role: "user",
         content: [
-          { type: "image", source: { type: "base64", media_type: mediaType, data: imageBase64 } },
+          ...(imageBase64 ? [{ type: "image", source: { type: "base64", media_type: mediaType, data: imageBase64 } }] : []),
           { type: "text", text },
         ],
       }],
@@ -148,7 +174,7 @@ async function askWithImage({ apiKey, effort, system, schema, imageBase64, media
     if (e instanceof mod.BadRequestError) {
       const msg = String(e.message || "");
       if (/credit balance/i.test(msg)) throw new PhotoAIError("Anthropic のクレジット残高が足りません。コンソールでチャージしてください。");
-      throw new PhotoAIError("写真を送れませんでした（" + msg.slice(0, 120) + "）");
+      throw new PhotoAIError("送れませんでした（" + msg.slice(0, 120) + "）");
     }
     if (e instanceof mod.APIConnectionError) throw new PhotoAIError("通信できませんでした。インターネットにつながっているか確かめてください。");
     if (e instanceof mod.APIError) throw new PhotoAIError("判定でエラーが起きました（" + (e.status || "") + "）。時間をおいて試してください。");
@@ -158,7 +184,7 @@ async function askWithImage({ apiKey, effort, system, schema, imageBase64, media
   const u = res.usage || {};
   const yen = ((u.input_tokens || 0) * PRICE_IN + (u.output_tokens || 0) * PRICE_OUT) * YEN_PER_USD;
 
-  if (res.stop_reason === "refusal") throw Object.assign(new PhotoAIError("この写真は判定できませんでした。別の写真で試してください。"), { yen });
+  if (res.stop_reason === "refusal") throw Object.assign(new PhotoAIError("この内容は判定できませんでした。別の写真や書き方で試してください。"), { yen });
   if (res.stop_reason === "max_tokens") throw Object.assign(new PhotoAIError("判定が途中で終わりました。もう一度試してください。"), { yen });
 
   const body = res.content.filter(b => b.type === "text").map(b => b.text).join("");
