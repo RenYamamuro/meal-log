@@ -193,3 +193,41 @@ async function askWithImage({ apiKey, effort, system, schema, imageBase64, media
   catch (e) { throw Object.assign(new PhotoAIError("判定結果を読み取れませんでした。もう一度試してください。"), { yen }); }
   return { data, yen, usage: u };
 }
+
+const REVIEW_SYSTEM = `あなたは日本の管理栄養士です。ユーザーの直近1週間の食事記録（日ごとの合計・食事ごとのカロリー・食べたもの・体重・トレーニングした日）と1日の目標を読み、振り返りを書きます。
+- 数字は渡されたものだけを根拠にし、記録の無い日は「つけ忘れ」として扱う（食べていないとは決めつけない）。
+- good はできていること、improve は直すとよいこと。それぞれ具体的な日や食事・数字を挙げて、1文〜2文で。合わせて3〜5個。
+- actions は来週すぐできる行動を2〜3個。「〇〇を△△に変える」のように、食品名や量まで具体的に。説教くさくせず、短く。
+- headline は1週間を一言でまとめた20字前後の見出し。
+- 体重が記録されていれば、増減と目的（減量・維持・増量）が合っているかにも触れる。
+- 医療的な診断はしない。`;
+
+const REVIEW_SCHEMA = {
+  type: "object",
+  properties: {
+    headline: { type: "string" },
+    points: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { type: { type: "string", enum: ["good", "improve"] }, text: { type: "string" } },
+        required: ["type", "text"], additionalProperties: false,
+      },
+    },
+    actions: { type: "array", items: { type: "string" } },
+  },
+  required: ["headline", "points", "actions"],
+  additionalProperties: false,
+};
+
+/**
+ * 1週間の記録を振り返る（文章だけ）。data は画面側でまとめた記録の要約
+ * @returns {Promise<{headline: string, points: Array<{type: "good"|"improve", text: string}>, actions: string[], yen: number}>}
+ */
+export async function reviewWeek({ apiKey, effort, data }) {
+  const { data: d, yen } = await askWithImage({
+    apiKey, effort, system: REVIEW_SYSTEM, schema: REVIEW_SCHEMA,
+    text: "この1週間の記録を振り返ってください。\n" + JSON.stringify(data),
+  });
+  return { headline: d.headline || "", points: d.points || [], actions: d.actions || [], yen };
+}

@@ -80,7 +80,7 @@ function start() {
     }
   };
   signOutBtn.onclick = () => A.signOut(auth);
-  syncBtn.onclick = () => syncNow();
+  syncBtn.onclick = () => { liftAt = 0; syncNow(); };
 
   A.getRedirectResult(auth).catch(() => {});
 
@@ -113,7 +113,10 @@ async function syncNow() {
   clearTimeout(timer);
   try {
     status("同期中…");
-    const changed = (await syncDays()) | (await syncSettings());
+    let changed = await syncDays();
+    // LIFT LOG の分は読めなくても食事の同期は止めない。取り込んだ体重を同じ回で送れるよう、設定より先に行う
+    try { if (await syncLift()) changed = true; } catch (e) { console.warn("LIFT LOG 連携", e); }
+    if (await syncSettings()) changed = true;
     window.mealApp.persist();
     if (changed) window.mealApp.render();
     const now = new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
@@ -216,6 +219,53 @@ async function syncSettings() {
   s.settingsAt = now.updatedAt;
   s.settingsDirty = JSON.stringify(pick(now)) !== JSON.stringify(pick(merged));
   return JSON.stringify(pick(now)) !== before;
+}
+
+// LIFT LOG（同じ Firebase プロジェクト）との連携。
+// ・トレーニングした日：users/{uid}/logs の date を直近60日分だけ読む
+// ・体重：users/{uid}/bodyweight/{日付} = { kg, at（ISO 文字列）}。日ごとに新しい方を両方に残す。
+//   MEAL LOG で消した日は LIFT LOG 側に「消した」を表せないので送らない（weightAt が新しいので読み戻しもしない）
+// 読み取りが増えすぎないよう、数分おきにだけ行う
+let liftAt = 0;
+const LIFT_EVERY = 3 * 60 * 1000;
+async function syncLift() {
+  if (Date.now() - liftAt < LIFT_EVERY) return false;
+  const uid = currentUid, app = window.mealApp, s = app.getState();
+  const since = app.addDays(app.ymd(new Date()), -60);
+  const logs = await F.getDocs(F.query(F.collection(db, "users", uid, "logs"), F.where("date", ">=", since)));
+  const days = [];
+  logs.forEach(d => { const r = d.data(); if (r.date && !r.deleted) days.push(r.date); });
+  let changed = app.setTrainDays(days);
+
+  const col = F.collection(db, "users", uid, "bodyweight");
+  const snap = await F.getDocs(col);
+  const remote = new Map();
+  snap.forEach(d => remote.set(d.id, d.data()));
+  let weightChanged = false;
+  remote.forEach((r, day) => {
+    const kg = Number(r.kg), at = Date.parse(r.at || "") || 0;
+    if (kg > 0 && at > (s.weightAt[day] || 0)) { s.weights[day] = kg; s.weightAt[day] = at; weightChanged = true; }
+  });
+  const batch = F.writeBatch(db);
+  let writes = 0;
+  for (const [day, kg] of Object.entries(s.weights)) {
+    if (kg == null || !/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const at = s.weightAt[day] || 0, r = remote.get(day);
+    if (!r || at > (Date.parse(r.at || "") || 0)) {
+      batch.set(F.doc(col, day), { kg, at: new Date(at || Date.now()).toISOString() });
+      writes++;
+    }
+  }
+  if (writes) await batch.commit();
+  liftAt = Date.now();
+  if (weightChanged) {
+    // 一番新しい日の体重を、からだの体重にも入れる（目標の計算に使うため）
+    const last = Object.keys(s.weights).filter(d => s.weights[d] != null).sort().pop();
+    if (last && s.profile.weight !== s.weights[last]) { s.profile.weight = s.weights[last]; s.settingsAt = Date.now(); }
+    s.settingsDirty = true;
+    changed = true;
+  }
+  return changed;
 }
 
 // 端末の状態を、クラウドの文書と同じ形にする

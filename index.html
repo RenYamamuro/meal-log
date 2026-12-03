@@ -221,6 +221,8 @@ h1 { font-size: var(--t-title); font-weight: 700; letter-spacing: .01em; margin:
 .remain { display: flex; justify-content: space-around; text-align: center; margin-top: var(--s4); padding-top: var(--s3); border-top: .5px solid var(--line); font-size: var(--t-xs); color: var(--ink-3); }
 /* 今日の画面の体重の行。その日の体重があれば値、無ければ「記録する」 */
 .weight-row { position: relative; display: flex; align-items: center; gap: var(--s2); width: calc(100% + 2 * var(--s4)); margin: var(--s3) calc(-1 * var(--s4)) calc(-1 * var(--s4)); padding: 0 var(--s4); min-height: 48px; border: 0; border-top: .5px solid var(--line); background: none; text-align: left; border-radius: 0 0 var(--r-lg) var(--r-lg); }
+.train-note { margin: var(--s3) 0 0; font-size: var(--t-xs); color: var(--ink-3); }
+.train-note b { display: inline-block; margin-right: var(--s2); padding: 1px 7px; border-radius: 99px; background: var(--accent-wash); color: var(--accent); font-weight: 600; }
 .weight-row:active { background: var(--press); }
 .weight-row .lbl { margin-right: auto; }
 .weight-row .v { font-weight: 600; }
@@ -419,6 +421,20 @@ body { min-height: calc(100dvh + 1px); }
 .stats div { font-size: var(--t-xs); color: var(--ink-3); }
 .stats b { display: block; font-size: var(--t-md); color: var(--ink); font-weight: 600; }
 
+.review-empty { font-size: var(--t-sm); color: var(--ink-3); }
+.review-head { font-size: var(--t-md); font-weight: 600; margin: 0 0 var(--s1); }
+.review-meta { font-size: var(--t-xs); color: var(--ink-3); margin: 0 0 var(--s3); }
+.review ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.review li { position: relative; padding-left: 22px; font-size: var(--t-sm); line-height: 1.55; }
+.review li::before { position: absolute; left: 0; top: 0; font-weight: 700; }
+.review li.good::before { content: "○"; color: var(--accent); }
+.review li.improve::before { content: "△"; color: var(--f-ink); }
+.review .acts { margin-top: var(--s3); padding: var(--s3); border-radius: var(--r-md); background: var(--accent-wash); }
+.review .acts h4 { margin: 0 0 var(--s2); font-size: var(--t-xs); color: var(--ink-2); font-weight: 600; }
+.review .acts li { padding-left: 18px; }
+.review .acts li::before { content: "→"; color: var(--accent); }
+.review .spinner { margin: var(--s3) auto; }
+
 /* ---------- 写真で判定 ---------- */
 .photo-btn { display: flex; align-items: center; justify-content: center; gap: var(--s2); margin-bottom: var(--s3); }
 .photo-btn svg { width: 20px; height: 20px; }
@@ -502,6 +518,7 @@ textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
       <div class="remain" id="remain"></div>
       <div class="extra" id="extra"></div>
       <div class="ratio" id="ratio"></div>
+      <p class="train-note" id="trainNote" hidden></p>
       <button class="weight-row" id="todayWeight"></button>
     </div>
 
@@ -534,6 +551,10 @@ textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
       <div class="stats" id="avgStats"></div>
       <div class="ratio" id="avgRatio"></div>
       <div class="extra" id="avgExtra"></div>
+    </div>
+    <div class="card review">
+      <div class="card-head"><h2>週の振り返り</h2><button class="chip" id="reviewBtn">AIで振り返る</button></div>
+      <div id="reviewBody"></div>
     </div>
     <div class="section-label">日ごとの記録</div>
     <div class="foodlist" id="dayList"></div>
@@ -582,6 +603,14 @@ textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
         <div class="field"><label for="tC">C (g)</label><input id="tC" type="number" inputmode="numeric"></div>
       </div>
       <p class="hint">「からだから計算」のときは上の値から自動で決まる。ここを直接書き換えると「自分で入力」に切り替わる。</p>
+    </div>
+
+    <div class="card">
+      <h2>LIFT LOG と連携</h2>
+      <div class="field"><span class="lbl">トレーニングした日の上乗せ（炭水化物で）</span>
+        <div class="seg" id="trainSeg"><button data-v="0">なし</button><button data-v="150">+150</button><button data-v="250">+250</button><button data-v="400">+400</button></div>
+      </div>
+      <p class="hint" id="trainHint"></p>
     </div>
 
     <div class="section-label">マイ食品</div>
@@ -929,7 +958,7 @@ const MEALS = [
    保存
    ========================================================================== */
 const KEY = "meal-log-v1";
-const DEFAULT_PROFILE = { sex: "m", age: 23, height: 170, weight: 58, activity: 1.55, goal: "keep", pPerKg: 2.0, fatPct: 25 };
+const DEFAULT_PROFILE = { sex: "m", age: 23, height: 170, weight: 58, activity: 1.55, goal: "keep", pPerKg: 2.0, fatPct: 25, trainKcal: 250 };
 
 function load() {
   let d = null;
@@ -1006,8 +1035,34 @@ function calcTargets(pr) {
   const c = Math.max(0, Math.round((k - p * 4 - f * 9) / 4));
   return { bmr: Math.round(bmr), tdee: Math.round(tdee), k, p, f, c };
 }
-function targets() {
-  return state.mode === "manual" && state.manual ? state.manual : calcTargets(state.profile);
+// d を渡すと、その日が LIFT LOG でトレーニングした日なら、上乗せ分（すべて炭水化物）を足す
+function targets(d) {
+  const g = state.mode === "manual" && state.manual ? state.manual : calcTargets(state.profile);
+  const add = state.profile.trainKcal || 0;
+  if (!d || !add || !isTrainDay(d)) return g;
+  return { ...g, k: g.k + add, c: g.c + Math.round(add / 4), train: add };
+}
+
+/* ==========================================================================
+   LIFT LOG 連携。トレーニングした日は、同期のときにクラウドの記録から読み（firebase-sync.js）、
+   この端末にだけ残す。同じ場所で開いた LIFT LOG の記録（端末の中）も見る
+   ========================================================================== */
+const TRAIN_KEY = "meal-log-train-v1";
+let trainDays = new Set();
+try { trainDays = new Set(JSON.parse(localStorage.getItem(TRAIN_KEY)) || []); } catch (e) {}
+function liftLocalDays() {
+  try { return (JSON.parse(localStorage.getItem("workout-logs-v1")) || []).map(l => l && l.date).filter(Boolean); }
+  catch (e) { return []; }
+}
+let liftLocal = new Set(liftLocalDays());
+function isTrainDay(d) { return trainDays.has(d) || liftLocal.has(d); }
+function setTrainDays(days) {
+  const next = new Set(days);
+  liftLocal = new Set(liftLocalDays());
+  if (next.size === trainDays.size && [...next].every(d => trainDays.has(d))) return false;
+  trainDays = next;
+  try { localStorage.setItem(TRAIN_KEY, JSON.stringify([...next])); } catch (e) {}
+  return true;
 }
 // s（塩分）・fb（食物繊維）は値の無い記録がある（以前の記録・手入力で空けたもの）。その件数を noS / noFb に数える
 function totals(entries) {
@@ -1103,7 +1158,7 @@ function renderToday() {
   $("#nextDay").disabled = day >= today;
 
   const list = entriesOf(day);
-  const t = totals(list), g = targets();
+  const t = totals(list), g = targets(day);
 
   // アクティビティリング。外から カロリー・P・F・C
   const RINGS = [
@@ -1145,6 +1200,8 @@ function renderToday() {
   $("#ratio").innerHTML = ratioHtml(t, g, "PFCバランス");
   $("#extra").innerHTML = extraHtml(t);
   const wk = state.weights[day];
+  $("#trainNote").hidden = !g.train;
+  if (g.train) $("#trainNote").innerHTML = `<b>トレーニング日</b> 目標を +${g.train} kcal（炭水化物 +${Math.round(g.train / 4)}g）にしています`;
   $("#todayWeight").innerHTML = `<span class="lbl">体重</span>` +
     (wk != null ? `<span class="v num">${wk.toFixed(1)} kg</span>` : `<span class="add">${day === ymd(new Date()) ? "今日の体重を記録" : "この日の体重を記録"}</span>`) + CHEVRON;
 
@@ -1800,6 +1857,11 @@ async function runText(text) {
   openPhotoResult(res, { text });
 }
 
+// セットの名前の初期値。文章ならその1行目、写真なら品名を並べたもの
+function defaultSetName(items, src) {
+  const t = src.text != null ? src.text.split("\n")[0].trim() : items.map(it => it.name).join("・");
+  return t.length > 24 ? t.slice(0, 24) + "…" : t;
+}
 // 判定結果。品目ごとにチェックを外したり、量を 0.5 倍刻みで直したりしてから、まとめて記録する
 // src は写真なら { dataUrl }、文章なら { text }。撮り直し／書き直しの行き先と文言が変わる
 function openPhotoResult(res, src) {
@@ -1824,6 +1886,9 @@ function openPhotoResult(res, src) {
     <div class="field" style="margin-top:var(--s4)"><span class="lbl">食事</span>
       <div class="seg" id="aiMealSeg">${MEALS.map(m => `<button data-v="${m.id}">${m.name}</button>`).join("")}</div>
     </div>
+    <label class="switch-row"><span>セットにも保存</span><input type="checkbox" class="switch" id="aiSaveSet"></label>
+    <div class="field" id="aiSetNameF" style="margin-top:var(--s3)" hidden><label for="aiSetName">セットの名前</label>
+      <input id="aiSetName" type="text" maxlength="40" value="${esc(defaultSetName(items, src))}"></div>
     <p class="hint">値は${isText ? "文章" : "写真"}からの推定（目安）。今回の判定：約${Math.max(1, Math.round(res.yen))}円</p>`, {
     left: redo,
     right: { id: "aiAdd", label: "追加", primary: true },
@@ -1855,15 +1920,25 @@ function openPhotoResult(res, src) {
   };
   $("#aiMealSeg").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { mealId = b.dataset.v; render(); } };
   $("#aiRetake").onclick = again;
+  $("#aiSaveSet").onchange = e => {
+    $("#aiSetNameF").hidden = !e.target.checked;
+    if (e.target.checked) $("#aiSetName").focus();
+  };
   $("#aiAdd").onclick = () => {
     const picked = items.filter(it => it.on);
+    const asSet = $("#aiSaveSet").checked, setName = $("#aiSetName").value.trim();
+    if (asSet && !setName) { $("#aiSetName").focus(); return; }
+    if (asSet) {
+      addItem(state.sets, { id: "set-" + uid(), name: setName, items: picked.map(it =>
+        ({ foodId: "photo", name: it.name, unit: it.amount, k: it.kcal, p: it.p, f: it.f, c: it.c, s: it.salt, fb: it.fiber, qty: it.qty, est: true })) });
+    }
     const list = state.days[day] || (state.days[day] = []);
     for (const it of picked) {
       list.push({ id: uid(), meal: mealId, foodId: "photo", name: it.name, unit: it.amount,
                   k: it.kcal, p: it.p, f: it.f, c: it.c, s: it.salt, fb: it.fiber, qty: it.qty, est: true });
     }
     touchDay(day); save(); closeSheet(); renderToday();
-    toast(`${isText ? "文章" : "写真"}から${picked.length}品を追加しました`);
+    toast(`${isText ? "文章" : "写真"}から${picked.length}品を追加しました` + (asSet ? `・セット「${setName}」に保存` : ""));
     if (isText) lastText = "";
   };
   render();
@@ -1911,6 +1986,7 @@ function renderHistory() {
   $("#pChart").innerHTML = barChart(rows, r => r.t.p, g.p, "var(--p)");
 
   renderWeight(ds);
+  renderReview();
 
   // 平均は記録した日だけで割る（つけ忘れた日を0kcalとして数えない）
   const logged = rows.filter(r => r.n);
@@ -1927,6 +2003,75 @@ function renderHistory() {
       <span class="sub num">${pfcMini(t.p, t.f, t.c)}</span></button>`;
   }).join("") : '<div class="empty">まだ記録がない</div>';
 }
+
+// 週の振り返り（AI）。直近7日の記録を要約して送り、返ってきた振り返りをこの端末にだけ残す
+const REVIEW_KEY = "meal-log-review-v1";
+function loadReview() { try { return JSON.parse(localStorage.getItem(REVIEW_KEY)); } catch (e) { return null; } }
+let reviewRun = null;   // 振り返り中なら開始時刻（二重に押さない・結果を待つ間の表示用）
+function reviewData() {
+  const today = ymd(new Date()), g = targets(), x = extraGoals();
+  const ds = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6));
+  const days = ds.map(d => {
+    const list = entriesOf(d), t = totals(list);
+    const row = { date: mdw(d) + (d === today ? "（今日・途中）" : "") };
+    if (isTrainDay(d)) row.training = true;
+    if (state.weights[d] != null) row.weightKg = state.weights[d];
+    if (!list.length) return { ...row, logged: false };
+    const gd = targets(d);
+    if (gd.k !== g.k) row.target = { kcal: gd.k, c: gd.c };
+    row.total = { kcal: r0(t.k), p: r0(t.p), f: r0(t.f), c: r0(t.c) };
+    if (t.noS < list.length) row.total.salt = r1(t.s);
+    if (t.noFb < list.length) row.total.fiber = r1(t.fb);
+    row.meals = MEALS.map(m => {
+      const es = list.filter(e => e.meal === m.id);
+      if (!es.length) return null;
+      return { meal: m.name, kcal: r0(totals(es).k), foods: es.map(e => e.name + (e.qty !== 1 ? `×${fmtQty(e.qty)}` : "")) };
+    }).filter(Boolean);
+    return row;
+  });
+  return {
+    goal: { cut: "減量", keep: "維持", bulk: "増量" }[state.profile.goal] || "維持",
+    target: { kcal: g.k, p: g.p, f: g.f, c: g.c, saltUnder: x.s, fiberOver: x.fb },
+    trainingBonusKcal: state.profile.trainKcal || 0,
+    days,
+  };
+}
+function renderReview() {
+  const el = $("#reviewBody");
+  $("#reviewBtn").disabled = !!reviewRun;
+  if (reviewRun) {
+    el.innerHTML = '<div class="spinner" aria-hidden="true"></div><p class="hint" style="text-align:center">直近7日の記録を読んでいます（10〜30秒ほど）</p>';
+    return;
+  }
+  const r = loadReview();
+  if (!r) {
+    el.innerHTML = '<p class="review-empty">直近7日の記録をAIが読み、できていること・直すとよいこと・来週の行動を出します（1回 約5円）。</p>';
+    return;
+  }
+  const at = new Date(r.at);
+  el.innerHTML = `<p class="review-head">${esc(r.headline)}</p>
+    <p class="review-meta num">${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")} に作成・${esc(r.range)}・約${Math.max(1, Math.round(r.yen || 0))}円</p>
+    <ul>${r.points.map(pt => `<li class="${pt.type === "good" ? "good" : "improve"}">${esc(pt.text)}</li>`).join("")}</ul>
+    ${r.actions.length ? `<div class="acts"><h4>来週やること</h4><ul>${r.actions.map(a => `<li>${esc(a)}</li>`).join("")}</ul></div>` : ""}`;
+}
+$("#reviewBtn").onclick = async () => {
+  if (reviewRun || !needAIKey("週の振り返り")) return;
+  const data = reviewData();
+  if (!data.days.some(d => d.logged !== false)) { toast("直近7日に記録がありません"); return; }
+  const today = ymd(new Date()), range = `${mdw(addDays(today, -6))}〜${mdw(today)}`;
+  reviewRun = Date.now(); renderReview();
+  try {
+    const { reviewWeek } = await import("./photo-ai.js");
+    const res = await reviewWeek({ apiKey: ai.apiKey, effort: ai.effort, data });
+    recordAIUse(res.yen);
+    try { localStorage.setItem(REVIEW_KEY, JSON.stringify({ ...res, at: Date.now(), range })); } catch (e) {}
+  } catch (e) {
+    if (e.yen) recordAIUse(e.yen);
+    toast(e.name === "PhotoAIError" || e.constructor?.name === "PhotoAIError" ? e.message : "振り返りを作れませんでした（" + (e.message || e) + "）");
+  } finally {
+    reviewRun = null; renderReview();
+  }
+};
 
 // 体重。いちばん新しい値と、表示している期間での増減。グラフは記録のある日を線でつなぐ
 function renderWeight(ds) {
@@ -2035,6 +2180,11 @@ function renderSettings() {
   $("#calcHint").textContent = `基礎代謝 ${c.bmr} kcal・1日の消費の目安 ${c.tdee} kcal（Mifflin-St Jeor 式）。` +
     `ここから計算した目標は ${c.k} kcal / P ${c.p}g / F ${c.f}g / C ${c.c}g。`;
   TF.forEach(([id, k]) => { if (document.activeElement !== $("#" + id)) $("#" + id).value = g[k]; });
+  setSeg("#trainSeg", String(pr.trainKcal || 0));
+  const today = ymd(new Date());
+  const n = Array.from({ length: 30 }, (_, i) => addDays(today, -i)).filter(isTrainDay).length;
+  $("#trainHint").textContent = `LIFT LOG で筋トレを記録した日は、その日の目標 kcal と炭水化物を自動で増やす（直近30日で ${n}日）。` +
+    "クラウド同期で LIFT LOG と同じ Google アカウントにログインしていると読み取れる。体重も LIFT LOG と共有する。";
 
   // スマホでは左へスワイプして削除。指で触れない PC 用に「削除」ボタンも残す
   $("#myFoodList").innerHTML = state.myFoods.length ? state.myFoods.map(f => `
@@ -2054,6 +2204,7 @@ PF.forEach(k => $("#" + k).addEventListener("input", e => {
   const v = parseFloat(e.target.value);
   if (v > 0) { state.profile[k] = v; touchSettings(); save(); renderSettings(); }
 }));
+$("#trainSeg").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { state.profile.trainKcal = Number(b.dataset.v); touchSettings(); save(); renderAll(); } };
 $("#activity").onchange = e => { state.profile.activity = parseFloat(e.target.value); touchSettings(); save(); renderSettings(); };
 $("#sexSeg").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { state.profile.sex = b.dataset.v; touchSettings(); save(); renderSettings(); } };
 $("#goalSeg").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { state.profile.goal = b.dataset.v; touchSettings(); save(); renderSettings(); } };
@@ -2194,7 +2345,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // firebase-sync.js から使う入口。state は読み込み直しで入れ替わるので、毎回関数で渡す
-window.mealApp = { getState: () => state, persist, render: () => renderAll() };
+window.mealApp = { getState: () => state, persist, render: () => renderAll(), setTrainDays, ymd, addDays };
 
 showTab("today");
 
