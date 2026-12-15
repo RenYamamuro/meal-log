@@ -115,8 +115,11 @@ async function syncNow() {
     status("同期中…");
     let changed = await syncDays();
     // LIFT LOG の分は読めなくても食事の同期は止めない。取り込んだ体重を同じ回で送れるよう、設定より先に行う
-    try { if (await syncLift()) changed = true; } catch (e) { console.warn("LIFT LOG 連携", e); }
-    if (await syncSettings()) changed = true;
+    let lift;
+    try { lift = await syncLift(); } catch (e) { console.warn("LIFT LOG 連携", e); }
+    if (await syncSettings(lift?.weights) || lift?.changed) changed = true;
+    // 体重を設定に保存できなかったときは、次の同期で読み直せるようにする
+    if (lift) liftAt = Date.now();
     window.mealApp.persist();
     if (changed) window.mealApp.render();
     const now = new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
@@ -195,19 +198,19 @@ async function syncDays() {
 // 目標・からだの値（profile / mode / manual）は、あとから変えた方が勝つ。
 // マイ食品・セットは1件ずつ、体重は1日ずつ、両方の端末の分を合わせる（片方で入れたものが消えないように）。
 // 2つの端末が同時に書いても混ざらないよう、読んで合わせて書くまでをトランザクションで行う
-async function syncSettings() {
+async function syncSettings(liftWeights) {
   const s = window.mealApp.getState();
   const ref = F.doc(db, "users", currentUid, "mealSettings", "main");
   const merged = await F.runTransaction(db, async tx => {
     const snap = await tx.get(ref);
     const r = snap.exists() ? snap.data() : null;
-    const m = mergeSettings(s, r);
+    const m = mergeSettings(s, r, liftWeights);
     if (!r || JSON.stringify(pick(m)) !== JSON.stringify(pick(r))) tx.set(ref, m);
     return m;
   });
   // 送っている間に端末でまた変えた分は、もう一度合わせて残す（印も残して次の同期で送る）
   const before = JSON.stringify(pick(fromState(s)));
-  const now = mergeSettings(s, merged);
+  const now = mergeSettings(s, merged, liftWeights);
   s.profile = { ...s.profile, ...now.profile };
   s.mode = now.mode;
   s.manual = now.manual;
@@ -229,22 +232,22 @@ async function syncSettings() {
 let liftAt = 0;
 const LIFT_EVERY = 3 * 60 * 1000;
 async function syncLift() {
-  if (Date.now() - liftAt < LIFT_EVERY) return false;
+  if (Date.now() - liftAt < LIFT_EVERY) return;
   const uid = currentUid, app = window.mealApp, s = app.getState();
   const since = app.addDays(app.ymd(new Date()), -60);
   const logs = await F.getDocs(F.query(F.collection(db, "users", uid, "logs"), F.where("date", ">=", since)));
   const days = [];
   logs.forEach(d => { const r = d.data(); if (r.date && !r.deleted) days.push(r.date); });
-  let changed = app.setTrainDays(days);
+  const changed = app.setTrainDays(days);
 
   const col = F.collection(db, "users", uid, "bodyweight");
   const snap = await F.getDocs(col);
   const remote = new Map();
   snap.forEach(d => remote.set(d.id, d.data()));
-  let weightChanged = false;
+  const weights = new Map();
   remote.forEach((r, day) => {
     const kg = Number(r.kg), at = Date.parse(r.at || "") || 0;
-    if (kg > 0 && at > (s.weightAt[day] || 0)) { s.weights[day] = kg; s.weightAt[day] = at; weightChanged = true; }
+    if (kg > 0 && at > (s.weightAt[day] || 0)) weights.set(day, { kg, at });
   });
   const batch = F.writeBatch(db);
   let writes = 0;
@@ -257,15 +260,7 @@ async function syncLift() {
     }
   }
   if (writes) await batch.commit();
-  liftAt = Date.now();
-  if (weightChanged) {
-    // 一番新しい日の体重を、からだの体重にも入れる（目標の計算に使うため）
-    const last = Object.keys(s.weights).filter(d => s.weights[d] != null).sort().pop();
-    if (last && s.profile.weight !== s.weights[last]) { s.profile.weight = s.weights[last]; s.settingsAt = Date.now(); }
-    s.settingsDirty = true;
-    changed = true;
-  }
-  return changed;
+  return { changed, weights };
 }
 
 // 端末の状態を、クラウドの文書と同じ形にする
@@ -280,9 +275,10 @@ function pick(d) {
           sortKeys(d.weights), sortKeys(d.weightAt), sortKeys(d.deleted), d.updatedAt || 0];
 }
 
-export function mergeSettings(s, r) {
+export function mergeSettings(s, r, liftWeights) {
   const local = fromState(s);
-  if (!r) return local;
+  if (!r && !liftWeights?.size) return local;
+  r = r || {};
   // 目標・からだは丸ごと新しい方
   const core = (r.updatedAt || 0) > (s.settingsAt || 0) ? r : local;
   // 消した印は新しい時刻を残す
@@ -306,8 +302,19 @@ export function mergeSettings(s, r) {
     weights[d] = useLocal ? local.weights[d] : r.weights[d];
     weightAt[d] = Math.max(la, ra);
   }
+  for (const [day, { kg, at }] of liftWeights || []) {
+    if (at <= (weightAt[day] || 0)) continue;
+    weights[day] = kg;
+    weightAt[day] = at;
+  }
+
+  // 採用した目標を保存した端末が、まだ知らない最新の体重だけを反映する。
+  // 体重の取り込みで目標の更新時刻は進めない。
+  const profile = { ...(core.profile || {}) };
+  const last = Object.keys(weights).filter(day => weights[day] != null).sort().pop();
+  if (last && weightAt[last] > (core.weightAt?.[last] || 0)) profile.weight = weights[last];
   return {
-    profile: { ...(core.profile || {}) }, mode: core.mode === "manual" ? "manual" : "auto", manual: core.manual || null,
+    profile, mode: core.mode === "manual" ? "manual" : "auto", manual: core.manual || null,
     myFoods: mergeList(local.myFoods, r.myFoods), sets: mergeList(local.sets, r.sets),
     weights, weightAt, deleted,
     updatedAt: Math.max(r.updatedAt || 0, s.settingsAt || 0),

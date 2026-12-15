@@ -129,6 +129,7 @@ iPhone では Safari とホーム画面のアプリで保存場所が別にな�
     同じ場所（renyamamuro.github.io）で開いた LIFT LOG の端末内の記録（`workout-logs-v1`）も読む
   - 体重：LIFT LOG の `users/{uid}/bodyweight/{日付}`（`{ kg, at }`）と日ごとに新しい方を取り合う。MEAL LOG で入れた体重は
     LIFT LOG にも出る。MEAL LOG で消した体重は LIFT LOG 側に「消した」を表せないので送らない（LIFT LOG には残る）
+  - 最新日の体重を新たに取り込んだら、同期済みの目標設定に体重だけ反映する。自動目標は新しい体重で再計算する
   - 読めなかったときも食事の同期は止めない
 
 ## 手元で動かす
