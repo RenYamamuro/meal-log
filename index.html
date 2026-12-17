@@ -666,23 +666,13 @@ textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
     </div>
   </div>
 
-  <div class="section-label">写真で判定（AI）</div>
+  <div class="section-label">AI 判定</div>
   <div class="card">
-    <div class="cloud-row"><span>API キー</span><span class="cloud-status num" id="aiKeyStatus"></span></div>
-    <div class="field" style="margin-top:var(--s3)" id="aiKeyField">
-      <input id="aiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…">
-    </div>
-    <div class="btns" style="margin-top:0">
-      <button class="btn primary" id="aiKeySave">保存</button>
-      <button class="btn" id="aiKeyClear">削除</button>
-    </div>
-    <div class="field" style="margin-top:var(--s4)"><span class="lbl">判定の深さ</span>
+    <div class="field" style="margin-top:0"><span class="lbl">判定の深さ</span>
       <div class="seg" id="aiEffortSeg"><button data-v="low">浅い（安い）</button><button data-v="medium">標準</button></div>
     </div>
     <p class="hint" id="aiUsage"></p>
-    <p class="hint" style="margin-top:var(--s2)">モデルは Claude Opus 5.5。料金は1枚あたり 浅い：約3〜4円、標準：約5〜8円（目安）。
-      キーは <a href="https://console.anthropic.com/" target="_blank" rel="noopener" style="color:var(--accent)">Anthropic のコンソール</a> で発行する。
-      キーはこの端末の中だけに保存し、クラウド同期や書き出しには含めない。写真は判定のために Anthropic へ送られ、アプリには保存しない。</p>
+    <p class="hint" style="margin-top:var(--s2)">AI 判定には Google ログインが必要です。判定を実行すると、選んだ写真・文章や週の記録の要約が OpenAI に送られます。</p>
   </div>
 
   <div class="section-label">表示</div>
@@ -1655,17 +1645,22 @@ function openManual(meal, prefill) {
 }
 
 /* ==========================================================================
-   写真で判定（photo-ai.js が Claude API を呼ぶ）
-   API キー・深さ・今月の使用量は、記録とは別のキーに保存する。クラウド同期・書き出しには含めない
+   AI 判定（photo-ai.js が Cloudflare Worker を呼ぶ）
+   深さと今月の使用量は、記録とは別に端末内へ保存する
    ========================================================================== */
 const AI_KEY = "meal-log-ai-v1";
 function loadAI() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(AI_KEY)); } catch (e) {}
-  return { apiKey: "", effort: "low", month: "", count: 0, yen: 0, ...(d || {}) };
+  const effort = d?.effort === "medium" ? "medium" : "low";
+  const { month = "", count = 0, yen = 0 } = d?.provider === "openai" ? d : {};
+  return { provider: "openai", effort, month, count, yen };
 }
 let ai = loadAI();
 function saveAI() { try { localStorage.setItem(AI_KEY, JSON.stringify(ai)); } catch (e) {} }
+// 旧版でブラウザに入れた API キーを取り除く。
+saveAI();
+const yenEstimate = value => value > 0 && value < 0.01 ? "0.01円未満" : `約${(value || 0).toLocaleString("ja-JP", { maximumFractionDigits: 2 })}円`;
 const thisMonth = () => ymd(new Date()).slice(0, 7);
 function recordAIUse(yen) {
   if (ai.month !== thisMonth()) Object.assign(ai, { month: thisMonth(), count: 0, yen: 0 });
@@ -1676,16 +1671,12 @@ function recordAIUse(yen) {
 let photoMeal = "breakfast";
 // 写真の使い道。"meal" は食事の判定、"label" は栄養成分表示の読み取り（labelDraft は読み取り前の手入力の中身）
 let photoMode = "meal", labelDraft = null;
-// API キーが無ければ、設定へ案内して false を返す
-function needAIKey(title) {
-  if (ai.apiKey) return true;
+function requireAISignIn(title) {
+  if (window.mealAIAuth) return true;
   openSheet(title, `
-    <p>写真を読むには、Anthropic の API キーが必要です。右上の設定ボタンから「写真で判定（AI）」で入れてください。</p>
+    <p>AI を使うには、設定から Google でログインしてください。</p>
     <button class="btn primary block" id="goAiSettings">設定を開く</button>`);
-  $("#goAiSettings").onclick = () => {
-    openSettings();
-    setTimeout(() => $("#aiKey").scrollIntoView({ block: "center", behavior: "smooth" }), 400);
-  };
+  $("#goAiSettings").onclick = openSettings;
   return false;
 }
 function pickPhoto(mode) {
@@ -1695,11 +1686,11 @@ function pickPhoto(mode) {
 }
 function startPhoto(meal) {
   photoMeal = meal;
-  if (needAIKey("写真で判定")) pickPhoto("meal");
+  if (requireAISignIn("写真で判定")) pickPhoto("meal");
 }
 function startLabel(meal, draft) {
   photoMeal = meal; labelDraft = draft;
-  if (needAIKey("成分表示の読み取り")) pickPhoto("label");
+  if (requireAISignIn("成分表示の読み取り")) pickPhoto("label");
 }
 $("#photoFile").onchange = async e => {
   const file = e.target.files[0];
@@ -1717,7 +1708,7 @@ async function runLabel(img) {
   openSheet("読み取り中…", `
     <img class="photo-prev" src="${img.dataUrl}" alt="">
     <div class="spinner" aria-hidden="true"></div>
-    <p class="hint" style="text-align:center">栄養成分表示の数字を読み取っています（5〜15秒ほど）</p>`);
+    <p class="hint" style="text-align:center">栄養成分表示の数字を読み取っています</p>`);
   sheet.dataset.run = run;
   const fail = msg => {
     if (sheet.dataset.run !== run) { toast(msg); return; }
@@ -1732,7 +1723,7 @@ async function runLabel(img) {
   let res;
   try {
     const { readNutritionLabel } = await import("./photo-ai.js");
-    res = await readNutritionLabel({ apiKey: ai.apiKey, imageBase64: img.base64, mediaType: img.mediaType });
+    res = await readNutritionLabel({ imageBase64: img.base64, mediaType: img.mediaType });
   } catch (e) {
     if (e.yen) recordAIUse(e.yen);
     fail(e.name === "PhotoAIError" || e.constructor?.name === "PhotoAIError" ? e.message : "読み取れませんでした（" + (e.message || e) + "）");
@@ -1747,7 +1738,7 @@ async function runLabel(img) {
     unit: res.basis || draft.unit,
     k: num(res.kcal), p: num(res.p), f: num(res.f), c: num(res.c),
     s: res.salt >= 0 ? num(res.salt) : draft.s || "", fb: res.fiber >= 0 ? num(res.fiber) : draft.fb || "",
-    note: `${res.note ? res.note + "。" : ""}（今回 約${Math.max(1, Math.round(res.yen))}円）`,
+    note: `${res.note ? res.note + "。" : ""}（今回 ${yenEstimate(res.yen)}）`,
   });
 }
 
@@ -1785,12 +1776,12 @@ async function runPhoto(img, memo) {
   openSheet("判定中…", `
     <img class="photo-prev" src="${img.dataUrl}" alt="">
     <div class="spinner" aria-hidden="true"></div>
-    <p class="hint" style="text-align:center">写真から料理と量を見積もっています（10〜30秒ほど）</p>`);
+    <p class="hint" style="text-align:center">写真から料理と量を見積もっています</p>`);
   sheet.dataset.run = run;
   let res;
   try {
     const { analyzeMealPhoto } = await import("./photo-ai.js");
-    res = await analyzeMealPhoto({ apiKey: ai.apiKey, effort: ai.effort, imageBase64: img.base64, mediaType: img.mediaType, memo });
+    res = await analyzeMealPhoto({ effort: ai.effort, imageBase64: img.base64, mediaType: img.mediaType, memo });
   } catch (e) {
     if (e.yen) recordAIUse(e.yen);
     const msg = e.name === "PhotoAIError" || e.constructor?.name === "PhotoAIError" ? e.message : "判定できませんでした（" + (e.message || e) + "）";
@@ -1811,10 +1802,10 @@ async function runPhoto(img, memo) {
 let lastText = "";
 function startText(meal, text) {
   photoMeal = meal;
-  if (!needAIKey("文章で判定")) return;
+  if (!requireAISignIn("文章で判定")) return;
   openSheet("文章で判定", `
     <div class="field"><label for="aiText">食べたもの</label>
-      <textarea id="aiText" placeholder="例：吉野家の牛丼並と味噌汁&#10;例：ご飯 茶碗1杯、鶏の唐揚げ4個、キャベツの千切り">${esc(text ?? lastText)}</textarea></div>
+      <textarea id="aiText" maxlength="4000" placeholder="例：吉野家の牛丼並と味噌汁&#10;例：ご飯 茶碗1杯、鶏の唐揚げ4個、キャベツの千切り">${esc(text ?? lastText)}</textarea></div>
     <p class="hint">店名・商品名・量を書くほど正確になる。量を書かないと、一般的な1人前として見積もる。</p>`, {
     left: { id: "txBack", label: "戻る" },
     right: { id: "txRun", label: "判定", primary: true },
@@ -1834,12 +1825,12 @@ async function runText(text) {
   openSheet("判定中…", `
     <p class="ai-src">${esc(text)}</p>
     <div class="spinner" aria-hidden="true"></div>
-    <p class="hint" style="text-align:center">書いた内容から料理と量を見積もっています（5〜20秒ほど）</p>`);
+    <p class="hint" style="text-align:center">書いた内容から料理と量を見積もっています</p>`);
   sheet.dataset.run = run;
   let res;
   try {
     const { analyzeMealText } = await import("./photo-ai.js");
-    res = await analyzeMealText({ apiKey: ai.apiKey, effort: ai.effort, text });
+    res = await analyzeMealText({ effort: ai.effort, text });
   } catch (e) {
     if (e.yen) recordAIUse(e.yen);
     const msg = e.name === "PhotoAIError" || e.constructor?.name === "PhotoAIError" ? e.message : "判定できませんでした（" + (e.message || e) + "）";
@@ -1889,7 +1880,7 @@ function openPhotoResult(res, src) {
     <label class="switch-row"><span>セットにも保存</span><input type="checkbox" class="switch" id="aiSaveSet"></label>
     <div class="field" id="aiSetNameF" style="margin-top:var(--s3)" hidden><label for="aiSetName">セットの名前</label>
       <input id="aiSetName" type="text" maxlength="40" value="${esc(defaultSetName(items, src))}"></div>
-    <p class="hint">値は${isText ? "文章" : "写真"}からの推定（目安）。今回の判定：約${Math.max(1, Math.round(res.yen))}円</p>`, {
+    <p class="hint">値は${isText ? "文章" : "写真"}からの推定（目安）。今回の判定：${yenEstimate(res.yen)}</p>`, {
     left: redo,
     right: { id: "aiAdd", label: "追加", primary: true },
   });
@@ -1946,23 +1937,10 @@ function openPhotoResult(res, src) {
 
 // 設定（右上のボタンから開くシート）
 function renderAISettings() {
-  $("#aiKeyStatus").textContent = ai.apiKey ? `設定済み（…${ai.apiKey.slice(-4)}）` : "未設定";
-  $("#aiKey").placeholder = ai.apiKey ? "入れ直すときだけ入力" : "sk-ant-…";
-  $("#aiKeyClear").disabled = !ai.apiKey;
   setSeg("#aiEffortSeg", ai.effort);
   const m = ai.month === thisMonth();
-  $("#aiUsage").textContent = `今月の判定：${m ? ai.count : 0}回・約${m ? Math.round(ai.yen) : 0}円（目安）`;
+  $("#aiUsage").textContent = `今月の判定：${m ? ai.count : 0}回・${yenEstimate(m ? ai.yen : 0)}（目安）`;
 }
-$("#aiKeySave").onclick = () => {
-  const v = $("#aiKey").value.trim();
-  if (!v) { $("#aiKey").focus(); return; }
-  ai.apiKey = v; saveAI();
-  $("#aiKey").value = "";
-  renderAISettings(); toast("API キーを保存しました");
-};
-$("#aiKeyClear").onclick = () => {
-  ai.apiKey = ""; saveAI(); renderAISettings(); toast("API キーを削除しました");
-};
 function themeSetting() { try { return localStorage.getItem("meal-log-theme") || "auto"; } catch (e) { return "auto"; } }
 $("#themeSeg").onclick = e => {
   const b = e.target.closest("[data-v]"); if (!b) return;
@@ -2040,29 +2018,29 @@ function renderReview() {
   const el = $("#reviewBody");
   $("#reviewBtn").disabled = !!reviewRun;
   if (reviewRun) {
-    el.innerHTML = '<div class="spinner" aria-hidden="true"></div><p class="hint" style="text-align:center">直近7日の記録を読んでいます（10〜30秒ほど）</p>';
+    el.innerHTML = '<div class="spinner" aria-hidden="true"></div><p class="hint" style="text-align:center">直近7日の記録を読んでいます</p>';
     return;
   }
   const r = loadReview();
   if (!r) {
-    el.innerHTML = '<p class="review-empty">直近7日の記録をAIが読み、できていること・直すとよいこと・来週の行動を出します（1回 約5円）。</p>';
+    el.innerHTML = '<p class="review-empty">直近7日の記録をAIが読み、できていること・直すとよいこと・来週の行動を出します。</p>';
     return;
   }
   const at = new Date(r.at);
   el.innerHTML = `<p class="review-head">${esc(r.headline)}</p>
-    <p class="review-meta num">${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")} に作成・${esc(r.range)}・約${Math.max(1, Math.round(r.yen || 0))}円</p>
+    <p class="review-meta num">${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")} に作成・${esc(r.range)}・${yenEstimate(r.yen)}</p>
     <ul>${r.points.map(pt => `<li class="${pt.type === "good" ? "good" : "improve"}">${esc(pt.text)}</li>`).join("")}</ul>
     ${r.actions.length ? `<div class="acts"><h4>来週やること</h4><ul>${r.actions.map(a => `<li>${esc(a)}</li>`).join("")}</ul></div>` : ""}`;
 }
 $("#reviewBtn").onclick = async () => {
-  if (reviewRun || !needAIKey("週の振り返り")) return;
+  if (reviewRun || !requireAISignIn("週の振り返り")) return;
   const data = reviewData();
   if (!data.days.some(d => d.logged !== false)) { toast("直近7日に記録がありません"); return; }
   const today = ymd(new Date()), range = `${mdw(addDays(today, -6))}〜${mdw(today)}`;
   reviewRun = Date.now(); renderReview();
   try {
     const { reviewWeek } = await import("./photo-ai.js");
-    const res = await reviewWeek({ apiKey: ai.apiKey, effort: ai.effort, data });
+    const res = await reviewWeek({ effort: ai.effort, data });
     recordAIUse(res.yen);
     try { localStorage.setItem(REVIEW_KEY, JSON.stringify({ ...res, at: Date.now(), range })); } catch (e) {}
   } catch (e) {

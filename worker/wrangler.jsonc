@@ -1,0 +1,20 @@
+{
+  "name": "meal-log-ai",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-16",
+  "observability": { "enabled": false },
+  "secrets": { "required": ["OPENAI_API_KEY", "AI_OWNER_UID"] },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "workout-app-27d33",
+    "AI_ORIGINS": "https://renyamamuro.github.io"
+  },
+  "env": {
+    "local": {
+      "secrets": { "required": ["OPENAI_API_KEY", "AI_OWNER_UID"] },
+      "vars": {
+        "FIREBASE_PROJECT_ID": "workout-app-27d33",
+        "AI_ORIGINS": "http://127.0.0.1:8790,http://localhost:8790"
+      }
+    }
+  }
+}

@@ -93,6 +93,7 @@ function start() {
     emailEl.textContent = user && user.email ? user.email + " でログイン中" : "";
 
     if (user) {
+      window.mealAIAuth = () => user.getIdToken();
       status("ログイン中");
       note("記録や目標を変えるたびに、自動でクラウドへ反映されます。アプリを開き直したときに、ほかの端末の記録も取り込みます。");
       // 本体の save() から呼ばれる。目標の数字を打つたびに呼ばれるので、少し待ってまとめて送る
@@ -102,6 +103,7 @@ function start() {
       status("未ログイン");
       note("Googleでログインすると、どの端末・ブラウザからでも同じ記録を見られます（LIFT LOG と同じアカウントでOK）。ログアウトしても、この端末の記録は消えません。");
       delete window.cloudSync;
+      delete window.mealAIAuth;
     }
   });
 }
