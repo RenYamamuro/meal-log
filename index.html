@@ -234,6 +234,9 @@ h1 { font-size: var(--t-title); font-weight: 700; letter-spacing: .01em; margin:
 .extra .over b { color: var(--crit); }
 .extra .miss { flex-basis: 100%; font-size: var(--t-c2); }
 .remain b { display: block; font-size: var(--t-md); color: var(--ink); font-weight: 600; }
+.remain { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s1); }
+.remain .excess b { color: var(--crit); }
+.remain .reached b { color: var(--accent); }
 
 .ratio { margin-top: var(--s4); }
 .ratio .lbl { display: flex; justify-content: space-between; font-size: var(--t-xs); color: var(--ink-3); margin-bottom: 4px; }
@@ -248,6 +251,7 @@ h1 { font-size: var(--t-title); font-weight: 700; letter-spacing: .01em; margin:
 .meal-head .t { font-weight: 600; }
 .meal-head .k { font-size: var(--t-sm); color: var(--ink-3); }
 .meal-head .t { margin-right: auto; }
+.meal-total { display: flex; justify-content: flex-end; align-items: center; gap: var(--s1); padding: 0 var(--s4) var(--s2); color: var(--ink-3); font-size: var(--t-xs); }
 .mh-btn { position: relative; border: 0; background: none; padding: 0; margin-right: var(--s3); color: var(--accent); font-size: var(--t-sm); }
 .mh-btn::after { content: ""; position: absolute; inset: -12px -6px; }
 /* 行。区切り線は純正の一覧と同じく、左端から少し内側で始める（::before）。
@@ -417,6 +421,11 @@ body { min-height: calc(100dvh + 1px); }
 .weight-now { font-size: var(--t-xs); color: var(--ink-3); margin-bottom: var(--s2); }
 .weight-now b { font-size: var(--t-lg); color: var(--ink); font-weight: 600; margin-right: var(--s2); }
 .chart text { font-size: 10px; fill: var(--ink-3); font-family: inherit; }
+.chart-hit { fill: transparent; cursor: pointer; }
+.chart-hit.selected, .chart-hit:focus-visible { fill: var(--accent-wash); stroke: var(--accent); stroke-width: .6; }
+.chart-detail { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--s1) var(--s2); color: var(--ink-3); font-size: var(--t-xs); margin: var(--s1) 0 0; }
+.chart-day { display: inline-flex; align-items: center; gap: var(--s1); min-height: 44px; border: 0; padding: 0; background: none; color: var(--accent); font-size: var(--t-sm); }
+.chart-day svg { width: 8px; height: 14px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); text-align: center; }
 .stats div { font-size: var(--t-xs); color: var(--ink-3); }
 .stats b { display: block; font-size: var(--t-md); color: var(--ink); font-weight: 600; }
@@ -440,6 +449,11 @@ body { min-height: calc(100dvh + 1px); }
 .photo-btn svg { width: 20px; height: 20px; }
 .ai-btns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-bottom: var(--s3); }
 .ai-btns .photo-btn { margin-bottom: 0; }
+.picker-methods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); margin: var(--s2) 0 var(--s3); }
+.picker-methods .btn { gap: var(--s1); padding: var(--s1); margin: 0; font-size: var(--t-sm); min-height: 44px; }
+#qContinue { margin-top: var(--s3); }
+.favorite-button { display: block; margin: 0 auto; min-height: 44px; border: 0; background: none; color: var(--accent); font-size: var(--t-sm); font-weight: 600; }
+.favorite-mark { margin-left: var(--s1); color: var(--accent); }
 textarea { width: 100%; border: 0; border-radius: var(--r-sm); background: var(--fill); padding: 11px var(--s3); font: inherit; font-size: var(--t-md); color: var(--ink); min-height: 120px; resize: vertical; outline: none; }
 textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
 .ai-src { margin: 0 0 var(--s3); padding: var(--s3); border-radius: var(--r-md); background: var(--panel); color: var(--ink-2); font-size: var(--t-sm); white-space: pre-wrap; }
@@ -536,15 +550,18 @@ textarea:focus { box-shadow: 0 0 0 2px var(--accent); }
     <div class="card chart">
       <h2>カロリー</h2>
       <div id="kcalChart"></div>
+      <p class="chart-detail" id="kcalChartDetail" aria-live="polite"></p>
     </div>
     <div class="card chart">
       <h2>たんぱく質</h2>
       <div id="pChart"></div>
+      <p class="chart-detail" id="pChartDetail" aria-live="polite"></p>
     </div>
     <div class="card chart">
       <div class="card-head"><h2>体重</h2><button class="chip" id="weightBtn">記録</button></div>
       <div class="weight-now num" id="weightNow"></div>
       <div id="weightChart"></div>
+      <p class="chart-detail" id="weightChartDetail" aria-live="polite"></p>
     </div>
     <div class="card">
       <h2>記録した日の平均</h2>
@@ -1095,7 +1112,15 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 const r0 = n => Math.round(n);
 const r1 = n => Math.round(n * 10) / 10;
-const fmtQty = q => String(r1(q));
+const fmtQty = q => String(Math.round(q * 10000) / 10000);
+function servingGrams(unit) {
+  const match = String(unit || "").match(/(?:^|[^0-9.])([0-9]+(?:\.[0-9]+)?)\s*g(?:[）)]|$)/i);
+  return match && Number(match[1]) > 0 ? Number(match[1]) : null;
+}
+function amountLabel(unit, qty) {
+  const grams = servingGrams(unit);
+  return grams ? `${r1(grams * qty)} g` : `${unit} × ${fmtQty(qty)}`;
+}
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 function ymd(d) {
@@ -1179,13 +1204,17 @@ function renderToday() {
       <div class="val num">${r0(v)}<small> / ${goal}${r.unit}</small></div></div>`;
   }).join("");
 
-  // 残り。超えた分は＋で出す
-  const left = (a, b) => (b - a >= 0 ? r0(b - a) : `+${r0(a - b)}`);
-  $("#remain").innerHTML = `
-    <div>残り kcal<b class="num">${left(t.k, g.k)}</b></div>
-    <div>残り P<b class="num">${left(t.p, g.p)}g</b></div>
-    <div>残り F<b class="num">${left(t.f, g.f)}g</b></div>
-    <div>残り C<b class="num">${left(t.c, g.c)}g</b></div>`;
+  const balance = (key, label, unit) => {
+    const difference = g[key] - t[key];
+    const delta = r0(difference);
+    const reached = difference <= 0 && key === "p";
+    const over = difference < 0 && !reached;
+    const status = reached ? "達成" : over ? "超過" : difference === 0 ? "目標どおり" : "残り";
+    const cls = reached ? " reached" : over && (key === "k" || key === "f") ? " excess" : "";
+    return `<div class="${cls}"><span>${label}・${status}</span><b class="num">${reached ? "✓" : Math.abs(delta) + unit}</b></div>`;
+  };
+  $("#remain").innerHTML = balance("k", "kcal", "") + balance("p", "P", "g")
+    + balance("f", "F", "g") + balance("c", "C", "g");
 
   $("#ratio").innerHTML = ratioHtml(t, g, "PFCバランス");
   $("#extra").innerHTML = extraHtml(t);
@@ -1203,6 +1232,7 @@ function renderToday() {
       <div class="meal-head"><span class="t">${m.name}</span>
         ${items.length > 1 ? `<button class="mh-btn" data-saveset="${m.id}">セットに保存</button>` : ""}
         <span class="k num">${items.length ? r0(mt.k) + " kcal" : ""}</span></div>
+      ${items.length ? `<div class="meal-total num" aria-label="食事のPFC合計">${pfcMini(mt.p, mt.f, mt.c)} <span>g</span></div>` : ""}
       ${items.map(itemHtml).join("")}
       <button class="add-row" data-add="${m.id}">＋ ${m.name}を追加</button>
     </div>`;
@@ -1226,7 +1256,7 @@ function pfcMini(p, f, c) {
 function itemHtml(e) {
   return `<div class="sw" data-swipe-entry="${e.id}"><button class="item" data-edit="${e.id}">
     <span class="n">${esc(e.name)}</span><span class="kc num">${r0(e.k * e.qty)} kcal</span>${CHEVRON}
-    <span class="sub num"><span>${esc(e.unit)} × ${fmtQty(e.qty)}</span>${pfcMini(e.p * e.qty, e.f * e.qty, e.c * e.qty)}</span>
+    <span class="sub num"><span>${esc(amountLabel(e.unit, e.qty))}</span>${pfcMini(e.p * e.qty, e.f * e.qty, e.c * e.qty)}</span>
   </button></div>`;
 }
 
@@ -1394,30 +1424,41 @@ function allFoods() { return [...state.myFoods.map(f => ({ ...f, cat: "my" })), 
 function findFood(id) { return allFoods().find(f => f.id === id); }
 
 // 1) 食品を選ぶ
+const FAVORITES_KEY = "meal-log-favorites-v1";
+let favorites = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY));
+  if (Array.isArray(saved)) favorites = saved.filter(id => typeof id === "string");
+} catch (e) {}
+function toggleFavorite(id) {
+  favorites = favorites.includes(id) ? favorites.filter(x => x !== id) : [id, ...favorites];
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites)); } catch (e) {}
+}
 let pick = { meal: "breakfast", cat: "recent", q: "" };
-function openPicker(meal) {
-  pick = { meal: meal || guessMeal(), cat: state.recent.length ? "recent" : "staple", q: "" };
-  const chips = [{ id: "recent", name: "最近" }, { id: "set", name: "セット" }, { id: "my", name: "マイ食品" }, ...CATS];
+function openPicker(meal, keepSelection = false) {
+  if (!keepSelection) pick = { meal: meal || guessMeal(), cat: state.recent.length ? "recent" : "staple", q: "" };
+  else pick.meal = meal || pick.meal;
+  const chips = [{ id: "recent", name: "最近" }, { id: "favorite", name: "お気に入り" }, { id: "set", name: "セット" }, { id: "my", name: "マイ食品" }, ...CATS];
   const last = lastMeal(pick.meal);
   openSheet(`${MEALS.find(m => m.id === pick.meal).name}に追加`, `
-    <div class="ai-btns">
-      <button class="btn primary photo-btn" id="photoBtn">${CAMERA}写真で判定</button>
-      <button class="btn photo-btn" id="textBtn">${PENCIL}文章で判定</button>
+    <input type="search" id="foodSearch" placeholder="食品を検索（例：鶏むね、納豆）" aria-label="食品を検索" value="${esc(pick.q)}" autocomplete="off">
+    <div class="picker-methods">
+      <button class="btn photo-btn" id="photoBtn">${CAMERA}写真判定</button>
+      <button class="btn photo-btn" id="textBtn">${PENCIL}文章判定</button>
+      <button class="btn photo-btn" id="manualBtn">手入力</button>
     </div>
     ${last ? `<div class="foodlist" style="margin-bottom:var(--s3)"><button class="item" id="copyLast">
       <span class="n">前回の${MEALS.find(m => m.id === pick.meal).name}をコピー</span><span class="kc num">${r0(totals(last.items).k)} kcal</span>${CHEVRON}
       <span class="sub"><span class="num">${mdw(last.d)}</span><span class="names">${esc(last.items.map(e => e.name).join("、"))}</span></span></button></div>` : ""}
-    <input type="search" id="foodSearch" placeholder="食品を検索（例：鶏むね、納豆）" autocomplete="off">
     <div class="chips" id="catChips">${chips.map(c => `<button class="chip" data-cat="${c.id}">${c.name}</button>`).join("")}</div>
-    <div class="foodlist" id="foodResults"></div>
-    <button class="btn block" style="margin-top:var(--s4)" id="manualBtn">手入力で追加する</button>`);
+    <div class="foodlist" id="foodResults"></div>`);
   $("#foodSearch").oninput = e => { pick.q = e.target.value.trim(); renderPicker(); };
   $("#catChips").onclick = e => {
     const b = e.target.closest("[data-cat]"); if (!b) return;
     pick.cat = b.dataset.cat; pick.q = ""; $("#foodSearch").value = ""; renderPicker();
   };
   $("#foodResults").onclick = e => {
-    const b = e.target.closest("[data-food]"); if (b) return openAmount(findFood(b.dataset.food), pick.meal);
+    const b = e.target.closest("[data-food]"); if (b) return openAmount(findFood(b.dataset.food), pick.meal, null, true);
     const st = e.target.closest("[data-set]");
     if (st) { const set = state.sets.find(x => x.id === st.dataset.set); if (set) addCopies(set.items, pick.meal, `${set.name}を追加しました`); }
   };
@@ -1436,6 +1477,8 @@ function renderPicker() {
     list = foods.filter(f => f.name.toLowerCase().includes(q));
   } else if (pick.cat === "recent") {
     list = state.recent.map(id => foods.find(f => f.id === id)).filter(Boolean);
+  } else if (pick.cat === "favorite") {
+    list = favorites.map(id => foods.find(f => f.id === id)).filter(Boolean);
   } else if (pick.cat === "set") {
     $("#foodResults").innerHTML = state.sets.length ? state.sets.map(st => {
       const t = totals(st.items);
@@ -1447,12 +1490,13 @@ function renderPicker() {
   } else {
     list = foods.filter(f => f.cat === pick.cat);
   }
-  const empty = pick.q ? "見つからない。下の「手入力で追加する」から登録できる"
+  const empty = pick.q ? "見つかりません。「手入力」から登録できます。"
     : pick.cat === "my" ? "手入力で「マイ食品に保存」するか、記録をタップして「マイ食品に登録」すると、ここに並ぶ"
+    : pick.cat === "favorite" ? "食品を選び、量の画面でお気に入りに登録できます。"
     : "まだ何も記録していない";
   $("#foodResults").innerHTML = list.length ? list.map(f => `
     <button class="item" data-food="${esc(f.id)}">
-      <span class="n">${esc(f.name)}${f.est ? '<span class="tag">目安</span>' : ""}</span><span class="kc num">${r0(f.k)} kcal</span>
+      <span class="n">${esc(f.name)}${favorites.includes(f.id) ? '<span class="favorite-mark" aria-label="お気に入り">★</span>' : ""}${f.est ? '<span class="tag">目安</span>' : ""}</span><span class="kc num">${r0(f.k)} kcal</span>
       ${CHEVRON}<span class="sub num"><span>${esc(f.unit)}</span>${pfcMini(f.p, f.f, f.c)}</span>
     </button>`).join("") : `<div class="empty">${empty}</div>`;
 }
@@ -1507,27 +1551,43 @@ function openSaveSet(meal) {
 }
 
 // 2) 量を決める。新規（food）と記録の編集（entry）の両方で使う
-function openAmount(food, meal, entry) {
+function openAmount(food, meal, entry, keepSelection = false) {
   let qty = entry ? entry.qty : 1;
   let mealId = entry ? entry.meal : meal;
   const src = entry || food;
+  const grams = servingGrams(src.unit);
+  const canFavorite = !!findFood(src.foodId || src.id);
+  const favoriteId = src.foodId || src.id;
   openSheet(src.name, `
     <p class="hint" style="text-align:center">1単位 = ${esc(src.unit)}${src.est ? "（値は目安）" : ""}</p>
+    ${canFavorite ? '<button class="favorite-button" id="qFavorite"></button>' : ""}
     <div class="qty">
       <button id="qMinus" aria-label="減らす">−</button>
-      <div><input id="qInput" type="number" inputmode="decimal" step="0.5" min="0.1" class="num" aria-label="単位の数"><div class="unit">単位</div></div>
+      <div><input id="qInput" type="number" inputmode="decimal" step="any" min="0" class="num" aria-label="単位の数"><div class="unit">単位</div></div>
       <button id="qPlus" aria-label="増やす">＋</button>
     </div>
+    ${grams ? '<div class="field"><label for="qGrams">食べた量 (g)</label><input id="qGrams" type="number" inputmode="decimal" min="0" step="any"></div>' : ""}
     <div class="preview num" id="qPreview"></div>
     <p class="hint num" id="qExtra" style="text-align:center;margin-top:var(--s2)"></p>
     <div class="field" style="margin-top:var(--s4)"><span class="lbl">食事</span>
       <div class="seg" id="mealSeg">${MEALS.map(m => `<button data-v="${m.id}">${m.name}</button>`).join("")}</div>
     </div>
-    ${entry ? myFoodRow(entry) + '<button class="danger-row" id="qDelete">この記録を削除</button>' : ""}`, {
+    ${entry ? myFoodRow(entry) + '<button class="danger-row" id="qDelete">この記録を削除</button>' : '<button class="btn primary block" id="qContinue">追加して次の食品を選ぶ</button>'}`, {
     left: entry ? { id: "qBack", label: "キャンセル" } : { id: "qBack", label: "戻る" },
     right: { id: "qSave", label: entry ? "更新" : "追加", primary: true },
   });
   const input = $("#qInput");
+  const gramInput = $("#qGrams");
+  if (canFavorite) {
+    const button = $("#qFavorite");
+    const draw = () => {
+      const on = favorites.includes(favoriteId);
+      button.textContent = on ? "★ お気に入り登録済み" : "☆ お気に入りに登録";
+      button.setAttribute("aria-pressed", String(on));
+    };
+    button.onclick = () => { toggleFavorite(favoriteId); draw(); };
+    draw();
+  }
   const preview = () => {
     $("#qPreview").innerHTML = `<div>kcal<b>${r0(src.k * qty)}</b></div><div>P<b>${r1(src.p * qty)}</b></div><div>F<b>${r1(src.f * qty)}</b></div><div>C<b>${r1(src.c * qty)}</b></div>`;
     $("#qExtra").textContent = src.s != null || src.fb != null
@@ -1535,13 +1595,28 @@ function openAmount(food, meal, entry) {
   };
   const update = () => {
     input.value = fmtQty(qty);
+    if (gramInput) gramInput.value = r1(qty * grams);
     preview();
     setSeg("#mealSeg", mealId);
   };
-  const step = d => { qty = Math.max(0.5, Math.round((qty + d) * 2) / 2); update(); };
+  const step = d => { qty = Math.max(0.5, qty + d); update(); setValid(true); };
   $("#qMinus").onclick = () => step(-0.5);
   $("#qPlus").onclick = () => step(0.5);
-  input.oninput = () => { const v = parseFloat(input.value); if (v > 0) { qty = v; preview(); } };
+  const setValid = valid => {
+    $("#qSave").disabled = !valid;
+    if (!entry) $("#qContinue").disabled = !valid;
+  };
+  const readQty = (field, divisor, other, factor) => {
+    const n = Number(field.value);
+    const valid = field.value !== "" && Number.isFinite(n) && n > 0;
+    setValid(valid);
+    if (!valid) return;
+    qty = n / divisor;
+    if (other) other.value = fmtQty(qty * factor);
+    preview();
+  };
+  input.oninput = () => readQty(input, 1, gramInput, grams);
+  if (gramInput) gramInput.oninput = () => readQty(gramInput, grams, input, 1);
   $("#mealSeg").onclick = e => { const b = e.target.closest("[data-v]"); if (b) { mealId = b.dataset.v; setSeg("#mealSeg", mealId); } };
   if (entry) {
     $("#qDelete").onclick = () => { closeSheet(); deleteEntry(entry.id); };
@@ -1553,9 +1628,9 @@ function openAmount(food, meal, entry) {
     };
     $("#qBack").onclick = closeSheet;
   } else {
-    $("#qBack").onclick = () => openPicker(mealId);
+    $("#qBack").onclick = () => openPicker(mealId, keepSelection);
   }
-  $("#qSave").onclick = () => {
+  const commit = continueAdding => {
     if (entry) {
       Object.assign(entry, { qty, meal: mealId });
       toast("更新しました");
@@ -1570,8 +1645,13 @@ function openAmount(food, meal, entry) {
       toast(`${food.name}を追加しました`);
     }
     touchDay(day);
-    save(); closeSheet(); renderToday();
+    save();
+    renderToday();
+    if (continueAdding) openPicker(mealId, keepSelection);
+    else closeSheet();
   };
+  $("#qSave").onclick = () => commit(false);
+  if (!entry) $("#qContinue").onclick = () => commit(true);
   update();
 }
 
@@ -1956,14 +2036,48 @@ $("#aiEffortSeg").onclick = e => {
    履歴
    ========================================================================== */
 let range = 7;
+let historySelected = null;
+function selectHistoryDay(d) {
+  historySelected = d;
+  const list = entriesOf(d), t = totals(list), g = targets(d);
+  const detail = (id, value) => {
+    $(`#${id}Detail`).innerHTML = `<button class="chart-day" data-chart-open="${d}">${mdw(d)}の記録 ${CHEVRON}</button><span>${value}</span>`;
+    $(`#${id}`).querySelectorAll("[data-chart-day]").forEach(el => {
+      el.classList.toggle("selected", el.dataset.chartDay === d);
+      el.setAttribute("aria-pressed", String(el.dataset.chartDay === d));
+    });
+  };
+  detail("kcalChart", list.length ? `${r0(t.k)} / ${g.k} kcal${g.train ? "・トレーニング日" : ""}` : "食事の記録なし");
+  detail("pChart", list.length ? `${r0(t.p)} / ${g.p} g` : "食事の記録なし");
+  detail("weightChart", state.weights[d] == null ? "体重の記録なし" : `${state.weights[d].toFixed(1)} kg`);
+}
+function chartDayRegions(ds, x, width, height, label) {
+  return ds.map((d, i) => `<rect class="chart-hit" data-chart-day="${d}" role="button" tabindex="0" aria-label="${esc(label(d, i))}" aria-pressed="false" x="${x + i * width}" y="0" width="${width}" height="${height}"/>`).join("");
+}
+for (const id of ["kcalChart", "pChart", "weightChart"]) {
+  const chart = $("#" + id);
+  const choose = e => {
+    const hit = e.target.closest("[data-chart-day]");
+    if (hit) selectHistoryDay(hit.dataset.chartDay);
+  };
+  chart.addEventListener("click", choose);
+  chart.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(e); }
+  });
+  $(`#${id}Detail`).onclick = e => {
+    const b = e.target.closest("[data-chart-open]");
+    if (b) { day = b.dataset.chartOpen; showTab("today"); }
+  };
+}
 function renderHistory() {
   const today = ymd(new Date()), g = targets();
   const ds = Array.from({ length: range }, (_, i) => addDays(today, i - range + 1));
-  const rows = ds.map(d => ({ d, t: totals(entriesOf(d)), n: entriesOf(d).length }));
-  $("#kcalChart").innerHTML = barChart(rows, r => r.t.k, g.k, "var(--accent)");
-  $("#pChart").innerHTML = barChart(rows, r => r.t.p, g.p, "var(--p)");
+  const rows = ds.map(d => ({ d, t: totals(entriesOf(d)), n: entriesOf(d).length, goal: targets(d) }));
+  $("#kcalChart").innerHTML = barChart(rows, r => r.t.k, r => r.goal.k, "var(--accent)", "kcal");
+  $("#pChart").innerHTML = barChart(rows, r => r.t.p, r => r.goal.p, "var(--p)", "g");
 
   renderWeight(ds);
+  selectHistoryDay(ds.includes(historySelected) ? historySelected : today);
   renderReview();
 
   // 平均は記録した日だけで割る（つけ忘れた日を0kcalとして数えない）
@@ -1971,7 +2085,10 @@ function renderHistory() {
   const avg = { k: 0, p: 0, f: 0, c: 0, s: 0, fb: 0, noS: 0, noFb: 0 };
   logged.forEach(r => { for (const k in avg) avg[k] += k.startsWith("no") ? r.t[k] : r.t[k] / logged.length; });
   $("#avgStats").innerHTML = `<div>kcal<b class="num">${r0(avg.k)}</b></div><div>P<b class="num">${r0(avg.p)}g</b></div><div>F<b class="num">${r0(avg.f)}g</b></div><div>C<b class="num">${r0(avg.c)}g</b></div>`;
-  $("#avgRatio").innerHTML = ratioHtml(avg, g, `直近${range}日のうち ${logged.length}日分`);
+  const averageGoal = logged.length
+    ? Object.fromEntries(["k", "p", "f", "c"].map(key => [key, logged.reduce((sum, row) => sum + row.goal[key], 0) / logged.length]))
+    : g;
+  $("#avgRatio").innerHTML = ratioHtml(avg, averageGoal, `直近${range}日のうち ${logged.length}日分`);
   $("#avgExtra").innerHTML = logged.length ? extraHtml(avg) : "";
 
   const all = Object.keys(state.days).filter(d => state.days[d].length).sort().reverse();
@@ -2077,12 +2194,13 @@ function lineChart(ds, val) {
   const y = v => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo));
   const bw = (W - pl) / ds.length, x = i => pl + bw * (i + .5);
   const every = ds.length > 10 ? 5 : 1;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="体重グラフ">`;
   for (const v of [lo, (lo + hi) / 2, hi]) s += `<line x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl - 4}" y="${y(v) + 3}" text-anchor="end">${Number.isInteger(v) ? v : v.toFixed(1)}</text>`;
   const pts = ds.map((d, i) => [i, val(d)]).filter(p => p[1] != null);
   s += `<polyline points="${pts.map(([i, v]) => `${x(i)},${y(v)}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
   pts.forEach(([i, v]) => { s += `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="var(--panel)" stroke="var(--accent)" stroke-width="2"><title>${mdw(ds[i])} ${v.toFixed(1)}kg</title></circle>`; });
   ds.forEach((d, i) => { if ((ds.length - 1 - i) % every === 0) s += `<text x="${x(i)}" y="${H - 4}" text-anchor="middle">${parseYmd(d).getDate()}</text>`; });
+  s += chartDayRegions(ds, pl, bw, H - pb, (d) => `${mdw(d)} ${val(d) == null ? "記録なし" : val(d).toFixed(1) + "kg"}`);
   return s + "</svg>";
 }
 // 体重を記録する。いちばん新しい日の値は「からだ」の体重にも入れて、目標を計算し直す
@@ -2122,22 +2240,28 @@ $("#weightBtn").onclick = () => openWeight();
 $("#todayWeight").onclick = () => openWeight(day);
 
 // 棒グラフ。目標を点線で重ね、目標の1.1倍を超えた日は棒を薄くする。記録のない日は棒を出さない
-function barChart(rows, val, goal, color) {
+function barChart(rows, val, goal, color, unitLabel) {
   const W = 340, H = 150, pl = 34, pb = 18, pt = 8;
-  const max = Math.max(goal * 1.2, ...rows.map(val), 1);
+  const max = Math.max(...rows.map(r => goal(r) * 1.2), ...rows.map(val), 1);
   const unit = max > 500 ? 500 : 50;
   const top = Math.ceil(max / unit) * unit;
   const y = v => pt + (H - pt - pb) * (1 - v / top);
   const bw = (W - pl) / rows.length;
   const every = rows.length > 10 ? 5 : 1;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img">`;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="日ごとの摂取量">`;
   for (const v of [0, top / 2, top]) s += `<line x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${pl - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`;
   rows.forEach((r, i) => {
     const v = val(r), x = pl + i * bw + bw * .18, w = bw * .64;
-    if (r.n) s += `<rect x="${x}" y="${y(v)}" width="${w}" height="${Math.max(0, y(0) - y(v))}" rx="${Math.min(4, w / 2)}" fill="${color}" opacity="${v > goal * 1.1 ? .5 : 1}"><title>${mdw(r.d)} ${r0(v)}</title></rect>`;
+    if (r.n) s += `<rect x="${x}" y="${y(v)}" width="${w}" height="${Math.max(0, y(0) - y(v))}" rx="${Math.min(4, w / 2)}" fill="${color}" opacity="${unitLabel === "kcal" && v > goal(r) * 1.1 ? .5 : 1}"><title>${mdw(r.d)} ${r0(v)}</title></rect>`;
     if ((rows.length - 1 - i) % every === 0) s += `<text x="${x + w / 2}" y="${H - 4}" text-anchor="middle">${parseYmd(r.d).getDate()}</text>`;
   });
-  s += `<line x1="${pl}" x2="${W}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--ink-3)" stroke-dasharray="4 3"/>`;
+  const goalPath = rows.map((r, i) => {
+    const level = y(goal(r)), x = pl + i * bw;
+    return `${i === 0 ? "M" : "V"}${i === 0 ? x + " " : ""}${level} H${x + bw}`;
+  }).join(" ");
+  s += `<path d="${goalPath}" fill="none" stroke="var(--ink-3)" stroke-dasharray="4 3"/>`;
+  s += chartDayRegions(rows.map(r => r.d), pl, bw, H - pb, (d, i) =>
+    `${mdw(d)} ${rows[i].n ? r0(val(rows[i])) + " / " + goal(rows[i]) + " " + unitLabel : "記録なし"}`);
   return s + "</svg>";
 }
 
